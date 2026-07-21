@@ -1,0 +1,118 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+type Config struct {
+	Server        Server        `yaml:"server"`
+	Upstream      Upstream      `yaml:"upstream"`
+	OIDC          OIDC          `yaml:"oidc"`
+	Authorization Authorization `yaml:"authorization"`
+	Headers       Headers       `yaml:"headers"`
+	Development   Development   `yaml:"development"`
+}
+
+type Server struct {
+	ListenAddress   string        `yaml:"listen_address"`
+	ExternalURL     string        `yaml:"external_url"`
+	ShutdownTimeout time.Duration `yaml:"shutdown_timeout"`
+}
+
+type Upstream struct {
+	URL          string `yaml:"url"`
+	PreserveHost bool   `yaml:"preserve_host"`
+}
+
+type OIDC struct {
+	Issuer         string   `yaml:"issuer"`
+	Audience       string   `yaml:"audience"`
+	DeviceClientID string   `yaml:"device_client_id"`
+	DeviceScopes   []string `yaml:"device_scopes"`
+	ServiceID      string   `yaml:"service_id"`
+}
+
+type Authorization struct {
+	RequiredScopes []string `yaml:"required_scopes"`
+	AllowedGroups  []string `yaml:"allowed_groups"`
+	GroupClaim     string   `yaml:"group_claim"`
+}
+
+type Headers struct {
+	Subject    string `yaml:"subject"`
+	User       string `yaml:"user"`
+	Email      string `yaml:"email"`
+	Groups     string `yaml:"groups"`
+	AuthMethod string `yaml:"auth_method"`
+}
+
+type Development struct {
+	AllowUnauthenticated bool `yaml:"allow_unauthenticated"`
+}
+
+func Load(path string) (Config, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("read configuration: %w", err)
+	}
+	b = []byte(os.Expand(string(b), func(key string) string { return os.Getenv(key) }))
+	cfg := defaults()
+	dec := yaml.NewDecoder(strings.NewReader(string(b)))
+	dec.KnownFields(true)
+	if err := dec.Decode(&cfg); err != nil {
+		return Config{}, fmt.Errorf("decode configuration: %w", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+func defaults() Config {
+	return Config{
+		Server:        Server{ListenAddress: "0.0.0.0:4180", ShutdownTimeout: 15 * time.Second},
+		Authorization: Authorization{GroupClaim: "groups"},
+		Headers:       Headers{Subject: "X-OIDCGate-Subject", User: "X-OIDCGate-User", Email: "X-OIDCGate-Email", Groups: "X-OIDCGate-Groups", AuthMethod: "X-OIDCGate-Auth-Method"},
+	}
+}
+
+func (c Config) Validate() error {
+	var problems []error
+	if _, _, err := net.SplitHostPort(c.Server.ListenAddress); err != nil {
+		problems = append(problems, fmt.Errorf("server.listen_address: %w", err))
+	}
+	if c.Server.ShutdownTimeout <= 0 {
+		problems = append(problems, errors.New("server.shutdown_timeout must be positive"))
+	}
+	for name, raw := range map[string]string{"server.external_url": c.Server.ExternalURL, "upstream.url": c.Upstream.URL} {
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme == "" || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			problems = append(problems, fmt.Errorf("%s must be an absolute HTTP(S) URL", name))
+		}
+	}
+	if !c.Development.AllowUnauthenticated {
+		if c.OIDC.Issuer == "" {
+			problems = append(problems, errors.New("oidc.issuer is required"))
+		}
+		if c.OIDC.Audience == "" {
+			problems = append(problems, errors.New("oidc.audience is required"))
+		}
+	}
+	for name, value := range map[string]string{"headers.subject": c.Headers.Subject, "headers.user": c.Headers.User, "headers.email": c.Headers.Email, "headers.groups": c.Headers.Groups, "headers.auth_method": c.Headers.AuthMethod} {
+		if value == "" {
+			problems = append(problems, fmt.Errorf("%s must not be empty", name))
+		}
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("invalid configuration: %w", errors.Join(problems...))
+	}
+	return nil
+}

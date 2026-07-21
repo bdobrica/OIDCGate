@@ -1,0 +1,20 @@
+server:
+  listen_address: 0.0.0.0:4180
+  external_url: http://localhost:4180
+  shutdown_timeout: 15s
+
+upstream:
+  url: http://127.0.0.1:8080
+  preserve_host: true
+
+# This switch exists only to exercise the proxy before OIDC validation lands.
+# Never enable it in a shared or production environment.
+development:
+  allow_unauthenticated: true
+
+oidc:
+  issuer: https://example.okta.com/oauth2/default
+  audience: api://oidcgate
+  device_client_id: replace-me
+  device_scopes: [openid, profile, email, oidcgate.access]
+  service_id: local-echo
