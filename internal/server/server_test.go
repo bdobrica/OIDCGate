@@ -71,7 +71,11 @@ func TestDiscoveryControlsProductionReadiness(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var provider *httptest.Server
-			provider = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			provider = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/keys" {
+					writeTestJWKS(t, w, "test-key")
+					return
+				}
 				if !tt.metadataOK {
 					http.Error(w, "unavailable", http.StatusServiceUnavailable)
 					return
@@ -96,6 +100,38 @@ func TestDiscoveryControlsProductionReadiness(t *testing.T) {
 				t.Fatalf("response = %d %s", w.Code, w.Body.String())
 			}
 		})
+	}
+}
+
+func TestReadinessFailsWhenJWKSIsUnavailable(t *testing.T) {
+	var provider *httptest.Server
+	provider = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/keys" {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"issuer": provider.URL, "authorization_endpoint": provider.URL + "/authorize",
+			"token_endpoint": provider.URL + "/token", "jwks_uri": provider.URL + "/keys",
+		})
+	}))
+	defer provider.Close()
+	cfg := config.Config{Upstream: config.Upstream{URL: "http://127.0.0.1:1"}, OIDC: config.OIDC{Issuer: provider.URL, DiscoveryTimeout: time.Second}}
+	h, err := New(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), provider.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://gate.test/_oidcgate/health/ready", nil))
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "jwks_unavailable") {
+		t.Fatalf("response = %d %s", w.Code, w.Body.String())
+	}
+}
+
+func writeTestJWKS(t *testing.T, w http.ResponseWriter, kid string) {
+	t.Helper()
+	if err := json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{"kid": kid, "kty": "RSA", "n": "x", "e": "AQAB"}}}); err != nil {
+		t.Error(err)
 	}
 }
 

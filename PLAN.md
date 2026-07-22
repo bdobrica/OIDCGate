@@ -494,16 +494,16 @@ On startup:
 1. [x] Fetch the issuer's OIDC discovery document with a bounded, cancellable startup request.
 2. [x] Verify that the discovered issuer exactly matches configuration.
 3. [x] Resolve and validate HTTPS authorization, token, device authorization, revocation, and JWKS endpoints.
-4. Cache the JWKS.
-5. Fail readiness when mandatory metadata cannot be obtained and no valid cache exists.
+4. [x] Cache a bounded JWKS obtained only from the discovered URI.
+5. [x] Fail readiness when mandatory metadata cannot be obtained and no valid cache exists.
 
 At runtime:
 
-- Cache keys according to HTTP cache headers with a safe upper bound.
-- Refresh periodically.
-- Refresh once immediately when an unknown `kid` is encountered.
-- Rate-limit forced refreshes to prevent an attacker from causing excessive provider traffic.
-- Continue using unexpired cached keys during transient provider failures.
+- [x] Cache keys according to HTTP cache headers with a safe upper bound.
+- [x] Refresh periodically with conditional requests when validators are available.
+- [x] Refresh once immediately when an unknown `kid` is encountered.
+- [x] Deduplicate and rate-limit forced refreshes to prevent excessive provider traffic.
+- [x] Continue using unexpired cached keys during transient provider failures.
 - Reject the token if the key remains unknown.
 
 ### 7.3 Custom versus org authorization server
@@ -1467,9 +1467,9 @@ Candidate deliverables:
 
 - [x] Implement OIDC discovery.
 - [x] Verify configured and discovered issuer equality.
-- [ ] Implement JWKS cache.
-- [ ] Implement forced refresh for unknown `kid`.
-- [ ] Add refresh rate limiting.
+- [x] Implement JWKS cache.
+- [x] Implement forced refresh for unknown `kid`.
+- [x] Add refresh rate limiting.
 - [x] Parse bearer headers strictly.
 - [ ] Validate signature and algorithm.
 - [ ] Validate issuer.

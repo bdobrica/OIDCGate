@@ -639,8 +639,14 @@ cryptographic validation and server-pipeline integration remain later steps.
 Production startup now performs a cancellable OIDC discovery request with a
 configurable timeout. The configured and discovered issuers must match exactly,
 and all provider endpoints must use HTTPS. Liveness remains available during a
-provider outage, while readiness reports `oidc_discovery_unavailable`. Signing
-key retrieval and token validation remain fail-closed until later steps.
+provider outage, while readiness reports `oidc_discovery_unavailable`. Token
+validation remains fail-closed until a later step.
+
+The discovered JWKS is now cached with bounded document and key counts,
+HTTP freshness semantics, conditional and periodic refreshes, and deduplicated,
+rate-limited refresh on an unknown key ID. A transient provider failure keeps
+an unexpired key set usable; readiness fails closed once no fresh key set is
+available. Token signatures are still not accepted until the next step.
 
 To try the current slice, run these in separate terminals:
 

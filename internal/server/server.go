@@ -13,6 +13,7 @@ import (
 
 	"github.com/bdobr/oidcgate/internal/config"
 	"github.com/bdobr/oidcgate/internal/discovery"
+	"github.com/bdobr/oidcgate/internal/jwks"
 	gateproxy "github.com/bdobr/oidcgate/internal/proxy"
 	"github.com/bdobr/oidcgate/pkg/protocol"
 )
@@ -26,16 +27,27 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 	upstream := gateproxy.New(target, cfg.Upstream.PreserveHost, identityHeaders)
 	discoveryReady := cfg.Development.AllowUnauthenticated
 	discoveryReason := ""
+	var keyCache *jwks.Cache
 	if !cfg.Development.AllowUnauthenticated {
 		timeout := cfg.OIDC.DiscoveryTimeout
 		if timeout <= 0 {
 			timeout = 10 * time.Second
 		}
 		discoveryCtx, cancel := context.WithTimeout(ctx, timeout)
-		_, discoveryErr := discovery.Fetch(discoveryCtx, providerClient, cfg.OIDC.Issuer)
+		metadata, discoveryErr := discovery.Fetch(discoveryCtx, providerClient, cfg.OIDC.Issuer)
 		cancel()
 		if discoveryErr == nil {
 			discoveryReady = true
+			keyCache = jwks.New(providerClient, metadata.JWKSURI, jwks.Options{RequestTimeout: timeout})
+			if refreshErr := keyCache.Refresh(ctx); refreshErr != nil {
+				if ctx.Err() != nil {
+					return nil, fmt.Errorf("initial JWKS refresh canceled: %w", ctx.Err())
+				}
+				logger.Error("initial JWKS refresh failed", "error", refreshErr)
+			}
+			go keyCache.Run(ctx, func(err error) {
+				logger.Error("JWKS refresh failed", "error", err)
+			})
 		} else if ctx.Err() != nil {
 			return nil, fmt.Errorf("OIDC discovery canceled: %w", ctx.Err())
 		} else {
@@ -50,6 +62,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 	mux.HandleFunc("GET /_oidcgate/health/ready", func(w http.ResponseWriter, _ *http.Request) {
 		if !discoveryReady {
 			jsonResponse(w, http.StatusServiceUnavailable, map[string]string{"status": "not_ready", "reason": discoveryReason})
+			return
+		}
+		if keyCache != nil && !keyCache.Ready() {
+			jsonResponse(w, http.StatusServiceUnavailable, map[string]string{"status": "not_ready", "reason": "jwks_unavailable"})
 			return
 		}
 		jsonResponse(w, http.StatusOK, map[string]string{"status": "ready"})
