@@ -636,6 +636,12 @@ token-free normalized principal, stable JSON errors, and deny-by-default global
 scope/group policy evaluation. These components do not accept tokens yet;
 cryptographic validation and server-pipeline integration remain later steps.
 
+Production startup now performs a cancellable OIDC discovery request with a
+configurable timeout. The configured and discovered issuers must match exactly,
+and all provider endpoints must use HTTPS. Liveness remains available during a
+provider outage, while readiness reports `oidc_discovery_unavailable`. Signing
+key retrieval and token validation remain fail-closed until later steps.
+
 To try the current slice, run these in separate terminals:
 
 ```console

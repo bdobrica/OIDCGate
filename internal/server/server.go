@@ -1,33 +1,55 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"time"
 
 	"github.com/bdobr/oidcgate/internal/config"
+	"github.com/bdobr/oidcgate/internal/discovery"
 	gateproxy "github.com/bdobr/oidcgate/internal/proxy"
 	"github.com/bdobr/oidcgate/pkg/protocol"
 )
 
-func New(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
+func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerClient *http.Client) (http.Handler, error) {
 	target, err := url.Parse(cfg.Upstream.URL)
 	if err != nil {
 		return nil, err
 	}
 	identityHeaders := []string{cfg.Headers.Subject, cfg.Headers.User, cfg.Headers.Email, cfg.Headers.Groups, cfg.Headers.AuthMethod}
 	upstream := gateproxy.New(target, cfg.Upstream.PreserveHost, identityHeaders)
+	discoveryReady := cfg.Development.AllowUnauthenticated
+	discoveryReason := ""
+	if !cfg.Development.AllowUnauthenticated {
+		timeout := cfg.OIDC.DiscoveryTimeout
+		if timeout <= 0 {
+			timeout = 10 * time.Second
+		}
+		discoveryCtx, cancel := context.WithTimeout(ctx, timeout)
+		_, discoveryErr := discovery.Fetch(discoveryCtx, providerClient, cfg.OIDC.Issuer)
+		cancel()
+		if discoveryErr == nil {
+			discoveryReady = true
+		} else if ctx.Err() != nil {
+			return nil, fmt.Errorf("OIDC discovery canceled: %w", ctx.Err())
+		} else {
+			discoveryReason = "oidc_discovery_unavailable"
+			logger.Error("OIDC discovery failed", "error", discoveryErr)
+		}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /_oidcgate/health/live", func(w http.ResponseWriter, _ *http.Request) {
 		jsonResponse(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	mux.HandleFunc("GET /_oidcgate/health/ready", func(w http.ResponseWriter, _ *http.Request) {
-		if !cfg.Development.AllowUnauthenticated {
-			jsonResponse(w, http.StatusServiceUnavailable, map[string]string{"status": "not_ready", "reason": "authentication_not_initialized"})
+		if !discoveryReady {
+			jsonResponse(w, http.StatusServiceUnavailable, map[string]string{"status": "not_ready", "reason": discoveryReason})
 			return
 		}
 		jsonResponse(w, http.StatusOK, map[string]string{"status": "ready"})

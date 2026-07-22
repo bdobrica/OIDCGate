@@ -54,13 +54,13 @@ func run(args []string) error {
 
 func serve(cfg config.Config) error {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	handler, err := server.New(cfg, logger)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	handler, err := server.New(ctx, cfg, logger, http.DefaultClient)
 	if err != nil {
 		return err
 	}
 	httpServer := &http.Server{Addr: cfg.Server.ListenAddress, Handler: handler, ReadHeaderTimeout: 10_000_000_000}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)

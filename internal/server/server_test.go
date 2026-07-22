@@ -1,12 +1,15 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/bdobr/oidcgate/internal/config"
 )
@@ -55,10 +58,51 @@ func TestProductionModeIsNotReadyUntilAuthenticationIsInitialized(t *testing.T) 
 	}
 }
 
+func TestDiscoveryControlsProductionReadiness(t *testing.T) {
+	tests := []struct {
+		name       string
+		status     int
+		metadataOK bool
+		wantReason string
+	}{
+		{name: "valid discovery", status: http.StatusOK, metadataOK: true},
+		{name: "provider outage", status: http.StatusServiceUnavailable, wantReason: "oidc_discovery_unavailable"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var provider *httptest.Server
+			provider = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if !tt.metadataOK {
+					http.Error(w, "unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]string{
+					"issuer": provider.URL, "authorization_endpoint": provider.URL + "/authorize",
+					"token_endpoint": provider.URL + "/token", "jwks_uri": provider.URL + "/keys",
+				})
+			}))
+			defer provider.Close()
+			cfg := config.Config{
+				Upstream: config.Upstream{URL: "http://127.0.0.1:1"},
+				OIDC:     config.OIDC{Issuer: provider.URL, DiscoveryTimeout: time.Second},
+			}
+			h, err := New(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), provider.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://gate.test/_oidcgate/health/ready", nil))
+			if w.Code != tt.status || !strings.Contains(w.Body.String(), tt.wantReason) {
+				t.Fatalf("response = %d %s", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
 func newTestHandler(t *testing.T, upstream string, dev bool) http.Handler {
 	t.Helper()
 	cfg := config.Config{Upstream: config.Upstream{URL: upstream}, Development: config.Development{AllowUnauthenticated: dev}}
-	h, err := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	h, err := New(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}

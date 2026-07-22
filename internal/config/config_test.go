@@ -25,6 +25,24 @@ development:
 	if cfg.Authorization.GroupMatch != "any" {
 		t.Fatalf("unexpected group match default: %q", cfg.Authorization.GroupMatch)
 	}
+	if cfg.OIDC.DiscoveryTimeout.String() != "10s" {
+		t.Fatalf("unexpected discovery timeout: %s", cfg.OIDC.DiscoveryTimeout)
+	}
+}
+
+func TestLoadRejectsInsecureProductionIssuer(t *testing.T) {
+	path := writeConfig(t, `server:
+  external_url: https://tool.example.test
+upstream:
+  url: http://127.0.0.1:8080
+oidc:
+  issuer: http://provider.example
+  audience: api://oidcgate
+`)
+	_, err := Load(path)
+	if err == nil || !strings.Contains(err.Error(), "oidc.issuer must be an absolute HTTPS URL") {
+		t.Fatalf("expected HTTPS issuer error, got %v", err)
+	}
 }
 
 func TestLoadRejectsUnknownField(t *testing.T) {

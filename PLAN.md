@@ -491,9 +491,9 @@ OIDCGate is a resource server. It should authorize requests using access tokens,
 
 On startup:
 
-1. Fetch the issuer's OIDC discovery document.
-2. Verify that the discovered issuer exactly matches configuration.
-3. Resolve authorization, token, device authorization, revocation, and JWKS endpoints.
+1. [x] Fetch the issuer's OIDC discovery document with a bounded, cancellable startup request.
+2. [x] Verify that the discovered issuer exactly matches configuration.
+3. [x] Resolve and validate HTTPS authorization, token, device authorization, revocation, and JWKS endpoints.
 4. Cache the JWKS.
 5. Fail readiness when mandatory metadata cannot be obtained and no valid cache exists.
 
@@ -1465,8 +1465,8 @@ Candidate deliverables:
 
 ### P0: Bearer authentication
 
-- [ ] Implement OIDC discovery.
-- [ ] Verify configured and discovered issuer equality.
+- [x] Implement OIDC discovery.
+- [x] Verify configured and discovered issuer equality.
 - [ ] Implement JWKS cache.
 - [ ] Implement forced refresh for unknown `kid`.
 - [ ] Add refresh rate limiting.

@@ -33,11 +33,12 @@ type Upstream struct {
 }
 
 type OIDC struct {
-	Issuer         string   `yaml:"issuer"`
-	Audience       string   `yaml:"audience"`
-	DeviceClientID string   `yaml:"device_client_id"`
-	DeviceScopes   []string `yaml:"device_scopes"`
-	ServiceID      string   `yaml:"service_id"`
+	Issuer           string        `yaml:"issuer"`
+	Audience         string        `yaml:"audience"`
+	DiscoveryTimeout time.Duration `yaml:"discovery_timeout"`
+	DeviceClientID   string        `yaml:"device_client_id"`
+	DeviceScopes     []string      `yaml:"device_scopes"`
+	ServiceID        string        `yaml:"service_id"`
 }
 
 type Authorization struct {
@@ -80,6 +81,7 @@ func Load(path string) (Config, error) {
 func defaults() Config {
 	return Config{
 		Server:        Server{ListenAddress: "0.0.0.0:4180", ShutdownTimeout: 15 * time.Second},
+		OIDC:          OIDC{DiscoveryTimeout: 10 * time.Second},
 		Authorization: Authorization{GroupClaim: "groups", GroupMatch: "any"},
 		Headers:       Headers{Subject: "X-OIDCGate-Subject", User: "X-OIDCGate-User", Email: "X-OIDCGate-Email", Groups: "X-OIDCGate-Groups", AuthMethod: "X-OIDCGate-Auth-Method"},
 	}
@@ -105,6 +107,13 @@ func (c Config) Validate() error {
 		}
 		if c.OIDC.Audience == "" {
 			problems = append(problems, errors.New("oidc.audience is required"))
+		}
+		issuer, err := url.Parse(c.OIDC.Issuer)
+		if err != nil || issuer.Scheme != "https" || issuer.Host == "" || issuer.User != nil || issuer.RawQuery != "" || issuer.Fragment != "" {
+			problems = append(problems, errors.New("oidc.issuer must be an absolute HTTPS URL without user information, query, or fragment"))
+		}
+		if c.OIDC.DiscoveryTimeout <= 0 {
+			problems = append(problems, errors.New("oidc.discovery_timeout must be positive"))
 		}
 	}
 	if c.Authorization.GroupMatch != "" && c.Authorization.GroupMatch != "any" && c.Authorization.GroupMatch != "all" {

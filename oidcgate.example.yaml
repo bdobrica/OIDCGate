@@ -15,6 +15,7 @@ development:
 oidc:
   issuer: https://example.okta.com/oauth2/default
   audience: api://oidcgate
+  discovery_timeout: 10s
   device_client_id: replace-me
   device_scopes: [openid, profile, email, oidcgate.access]
   service_id: local-echo
