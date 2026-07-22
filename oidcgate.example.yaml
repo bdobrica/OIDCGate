@@ -18,3 +18,9 @@ oidc:
   device_client_id: replace-me
   device_scopes: [openid, profile, email, oidcgate.access]
   service_id: local-echo
+
+authorization:
+  required_scopes: [oidcgate.access]
+  allowed_groups: [engineering, platform]
+  group_claim: groups
+  group_match: any

@@ -22,6 +22,9 @@ development:
 	if cfg.Server.ListenAddress != "0.0.0.0:4180" {
 		t.Fatalf("unexpected default: %q", cfg.Server.ListenAddress)
 	}
+	if cfg.Authorization.GroupMatch != "any" {
+		t.Fatalf("unexpected group match default: %q", cfg.Authorization.GroupMatch)
+	}
 }
 
 func TestLoadRejectsUnknownField(t *testing.T) {
@@ -29,6 +32,14 @@ func TestLoadRejectsUnknownField(t *testing.T) {
 	_, err := Load(path)
 	if err == nil || !strings.Contains(err.Error(), "field unknown not found") {
 		t.Fatalf("expected unknown-field error, got %v", err)
+	}
+}
+
+func TestLoadRejectsInvalidGroupMatch(t *testing.T) {
+	path := writeConfig(t, "server:\n  external_url: https://tool.example.test\nupstream:\n  url: http://127.0.0.1:8080\nauthorization:\n  group_match: some\ndevelopment:\n  allow_unauthenticated: true\n")
+	_, err := Load(path)
+	if err == nil || !strings.Contains(err.Error(), "authorization.group_match must be any or all") {
+		t.Fatalf("expected group-match error, got %v", err)
 	}
 }
 

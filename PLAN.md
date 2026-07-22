@@ -561,7 +561,7 @@ Semantics:
 
 - All required scopes must be present.
 - At least one allowed group must match when `allowed_groups` is non-empty.
-- Empty allow-lists must have explicit, documented behavior.
+- When both `required_scopes` and `allowed_groups` are empty, authorization denies by default. An empty `allowed_groups` list otherwise means no group restriction.
 - Missing configured claims deny access.
 - Matching is case-sensitive by default.
 
@@ -1470,7 +1470,7 @@ Candidate deliverables:
 - [ ] Implement JWKS cache.
 - [ ] Implement forced refresh for unknown `kid`.
 - [ ] Add refresh rate limiting.
-- [ ] Parse bearer headers strictly.
+- [x] Parse bearer headers strictly.
 - [ ] Validate signature and algorithm.
 - [ ] Validate issuer.
 - [ ] Validate audience.
@@ -1479,7 +1479,7 @@ Candidate deliverables:
 - [ ] Extract groups.
 - [ ] Normalize principal.
 - [ ] Add authorization middleware.
-- [ ] Add structured authentication errors.
+- [x] Add structured authentication errors.
 - [ ] Add unit and integration tests.
 
 ### P0: Proxy

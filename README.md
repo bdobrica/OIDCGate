@@ -631,6 +631,11 @@ The repository now contains the Milestone 0 server foundation: strict YAML confi
 
 Authentication is deliberately fail-closed while OIDC validation is being built. The example configuration enables `development.allow_unauthenticated` only so the proxy path can be tested locally. Never use that switch in a shared or production environment.
 
+The authentication domain now includes strict bearer-header parsing, a
+token-free normalized principal, stable JSON errors, and deny-by-default global
+scope/group policy evaluation. These components do not accept tokens yet;
+cryptographic validation and server-pipeline integration remain later steps.
+
 To try the current slice, run these in separate terminals:
 
 ```console

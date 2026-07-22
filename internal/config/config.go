@@ -44,6 +44,7 @@ type Authorization struct {
 	RequiredScopes []string `yaml:"required_scopes"`
 	AllowedGroups  []string `yaml:"allowed_groups"`
 	GroupClaim     string   `yaml:"group_claim"`
+	GroupMatch     string   `yaml:"group_match"`
 }
 
 type Headers struct {
@@ -79,7 +80,7 @@ func Load(path string) (Config, error) {
 func defaults() Config {
 	return Config{
 		Server:        Server{ListenAddress: "0.0.0.0:4180", ShutdownTimeout: 15 * time.Second},
-		Authorization: Authorization{GroupClaim: "groups"},
+		Authorization: Authorization{GroupClaim: "groups", GroupMatch: "any"},
 		Headers:       Headers{Subject: "X-OIDCGate-Subject", User: "X-OIDCGate-User", Email: "X-OIDCGate-Email", Groups: "X-OIDCGate-Groups", AuthMethod: "X-OIDCGate-Auth-Method"},
 	}
 }
@@ -105,6 +106,9 @@ func (c Config) Validate() error {
 		if c.OIDC.Audience == "" {
 			problems = append(problems, errors.New("oidc.audience is required"))
 		}
+	}
+	if c.Authorization.GroupMatch != "" && c.Authorization.GroupMatch != "any" && c.Authorization.GroupMatch != "all" {
+		problems = append(problems, errors.New("authorization.group_match must be any or all"))
 	}
 	for name, value := range map[string]string{"headers.subject": c.Headers.Subject, "headers.user": c.Headers.User, "headers.email": c.Headers.Email, "headers.groups": c.Headers.Groups, "headers.auth_method": c.Headers.AuthMethod} {
 		if value == "" {
