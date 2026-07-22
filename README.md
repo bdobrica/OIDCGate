@@ -4,7 +4,7 @@
 
 [![Status: Planning](https://img.shields.io/badge/status-planning-blue)](#project-status)
 [![Language: Go](https://img.shields.io/badge/language-Go-00ADD8)](https://go.dev/)
-[![License: TBD](https://img.shields.io/badge/license-TBD-lightgrey)](#license)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](./LICENSE)
 
 OIDCGate protects otherwise unauthenticated web services by placing an authentication-aware reverse proxy in front of them.
 
@@ -791,6 +791,4 @@ Detailed references are listed in [PLAN.md](./PLAN.md).
 
 ## License
 
-A license has not yet been selected.
-
-Do not publish or accept external contributions until the repository has an explicit license.
+OIDCGate is licensed under the [Apache License 2.0](./LICENSE).
