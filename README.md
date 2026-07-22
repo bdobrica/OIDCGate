@@ -647,7 +647,9 @@ go run ./cmd/oidcgate validate-config --config oidcgate.example.yaml
 
 ### Prerequisites
 
-The exact supported versions will be defined when implementation begins. The expected development environment includes:
+The supported development toolchain is pinned in [`.go-version`](./.go-version)
+(currently Go 1.25.12). CI and local verification use that exact version. The
+expected development environment also includes:
 
 - Go.
 - Docker or another OCI-compatible builder.
@@ -695,6 +697,12 @@ govulncheck ./...
 go build ./cmd/oidcgate
 go build ./cmd/oidcgate-cli
 ```
+
+Install the pinned scanner with
+`go install golang.org/x/vuln/cmd/govulncheck@v1.1.4`, or run `make verify` for
+the complete local check set. See [CONTRIBUTING.md](./CONTRIBUTING.md) for the
+development and smoke-test workflow and [the ADR index](./docs/adr/README.md)
+for accepted architecture decisions.
 
 Local development should use simulated OIDC endpoints for repeatable tests. Tests against a real Okta tenant should run only in an explicitly configured environment.
 

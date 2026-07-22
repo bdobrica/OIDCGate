@@ -1277,7 +1277,25 @@ Avoid placing long-lived Okta secrets in pull-request workflows. Use protected e
 
 ## 21. Development Milestones
 
+### Execution protocol
+
+`TODO.md` is the canonical implementation sequence for these milestones. Work through one row at a time; later rows may rely only on completed earlier rows. Every row must leave the repository in a usable, tested state and must include its implementation, tests, documentation, and relevant checklist updates.
+
+For each row:
+
+1. Start from a clean worktree and confirm all earlier rows are complete.
+2. Implement only the row's stated increment, including negative and security tests where applicable.
+3. Run the row-specific checks from `TODO.md` plus `gofmt`, `go vet ./...`, `go test -race ./...`, and builds of both shipped binaries.
+4. Update `PLAN.md`, `TODO.md`, the threat model, and user documentation when the increment changes behavior or a trust boundary.
+5. Commit only after every required check passes, using the explicit commit message recorded in the row. The completion marker and implementation belong in the same commit.
+
+Do not combine unfinished rows, commit failing tests, or mark a row complete based only on partial implementation. If a row's design changes, update its scope and commit message in `TODO.md` before implementing it.
+
+The execution order intentionally completes the bearer-token and device-flow vertical slice before browser login, following the recommendation in [Section 28](#28-recommended-first-vertical-slice). Milestone numbers describe product areas; they do not override the dependency order in `TODO.md`.
+
 ## Milestone 0: Decisions and project skeleton
+
+Current status: complete. The repository skeleton, Apache 2.0 license, commands, strict configuration, health endpoints, development proxy, structured request logging, echo upstream, initial threat model, architecture decision records, pinned Go toolchain, verification CI, vulnerability scanning, and dependency-update automation are present.
 
 Deliverables:
 
@@ -1432,18 +1450,18 @@ Candidate deliverables:
 
 ### P0: Bootstrap
 
-- [ ] Initialize Go module.
-- [ ] Add server and CLI command skeletons.
-- [ ] Add CI.
-- [ ] Add linting, formatting, `govulncheck`, and dependency update automation.
-- [ ] Define configuration structs.
-- [ ] Add strict configuration validation.
-- [ ] Add `validate-config`.
-- [ ] Add live and ready endpoints.
-- [ ] Add structured logging.
-- [ ] Add request IDs.
-- [ ] Build a development echo upstream.
-- [ ] Draft threat model.
+- [x] Initialize Go module.
+- [x] Add server and CLI command skeletons.
+- [x] Add CI.
+- [x] Add linting, formatting, `govulncheck`, and dependency update automation.
+- [x] Define configuration structs.
+- [x] Add strict configuration validation.
+- [x] Add `validate-config`.
+- [x] Add live and ready endpoints.
+- [x] Add structured logging.
+- [x] Add request IDs.
+- [x] Build a development echo upstream.
+- [x] Draft threat model.
 
 ### P0: Bearer authentication
 
@@ -1466,14 +1484,14 @@ Candidate deliverables:
 
 ### P0: Proxy
 
-- [ ] Configure one upstream.
-- [ ] Strip identity headers.
+- [x] Configure one upstream.
+- [x] Strip identity headers.
 - [ ] Inject normalized identity headers.
-- [ ] Handle upstream errors.
+- [x] Handle upstream errors.
 - [ ] Support request cancellation.
 - [ ] Test WebSockets.
 - [ ] Test streaming.
-- [ ] Test escaped paths and query strings.
+- [x] Test escaped paths and query strings.
 - [ ] Add proxy metrics.
 
 ### P0: Browser flow
