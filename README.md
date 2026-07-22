@@ -253,7 +253,7 @@ Raw access tokens, ID tokens, refresh tokens, and complete claim sets should not
 
 OIDCGate acts as an OAuth resource server. Bearer authentication is based on access tokens, not ID tokens.
 
-The validation pipeline is expected to enforce:
+The local validation component enforces:
 
 - An explicitly allowed signing algorithm.
 - A valid signature.
@@ -279,6 +279,11 @@ flowchart LR
 ```
 
 Normal authenticated requests should not require a network call to Okta. The JWKS cache is refreshed periodically and once, with rate limiting, when a previously unknown key ID is encountered.
+
+JWT validation and principal normalization are implemented as a standalone,
+bounded component. Server request-pipeline enforcement is the next execution
+step; until then, production requests remain denied unless the explicitly unsafe
+development bypass is enabled.
 
 ## Authorization
 

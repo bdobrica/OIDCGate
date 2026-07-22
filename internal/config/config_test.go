@@ -28,6 +28,31 @@ development:
 	if cfg.OIDC.DiscoveryTimeout.String() != "10s" {
 		t.Fatalf("unexpected discovery timeout: %s", cfg.OIDC.DiscoveryTimeout)
 	}
+	if len(cfg.OIDC.AllowedSigningAlgorithms) != 1 || cfg.OIDC.AllowedSigningAlgorithms[0] != "RS256" || cfg.OIDC.ClockSkew.String() != "30s" {
+		t.Fatalf("unexpected token validation defaults: %+v", cfg.OIDC)
+	}
+}
+
+func TestLoadRejectsUnsafeTokenValidation(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "symmetric algorithm", body: "  allowed_signing_algorithms: [HS256]\n", want: "unsupported or symmetric"},
+		{name: "excessive skew", body: "  clock_skew: 6m\n", want: "between zero and five minutes"},
+		{name: "nonpositive limit", body: "  max_token_size: -1\n", want: "limits must be positive"},
+		{name: "claims exceed token", body: "  max_token_size: 100\n  max_claims_size: 101\n", want: "must not exceed"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			path := writeConfig(t, "server:\n  external_url: https://tool.example.test\nupstream:\n  url: http://127.0.0.1:8080\noidc:\n  issuer: https://issuer.example\n  audience: api://oidcgate\n"+test.body)
+			_, err := Load(path)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("expected %q error, got %v", test.want, err)
+			}
+		})
+	}
 }
 
 func TestLoadRejectsInsecureProductionIssuer(t *testing.T) {

@@ -7,7 +7,7 @@ upstream:
   url: http://127.0.0.1:8080
   preserve_host: true
 
-# This switch exists only to exercise the proxy before OIDC validation lands.
+# This switch exists only to exercise the proxy without authentication.
 # Never enable it in a shared or production environment.
 development:
   allow_unauthenticated: true
@@ -16,6 +16,14 @@ oidc:
   issuer: https://example.okta.com/oauth2/default
   audience: api://oidcgate
   discovery_timeout: 10s
+  allowed_signing_algorithms: [RS256]
+  clock_skew: 30s
+  authorized_client_ids: []
+  required_claims: []
+  max_token_size: 16384
+  max_claims_size: 12288
+  max_claim_value_size: 4096
+  max_list_items: 100
   device_client_id: replace-me
   device_scopes: [openid, profile, email, oidcgate.access]
   service_id: local-echo

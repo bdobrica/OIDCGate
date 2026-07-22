@@ -19,10 +19,15 @@ This is the bootstrap threat model. It must evolve with each authentication feat
 | Open access | Authentication is deny-by-default; unauthenticated proxying requires an explicit development switch | Remove the switch from production examples |
 | Upstream failure disclosure | Clients receive a stable, generic JSON error | Add sanitized internal failure logging |
 | Open redirect | No browser redirects exist yet | Add relative-path validation before browser flow |
-| Token substitution | No token is accepted yet | Enforce signature, issuer, audience, type, scopes, and algorithm |
+| Token substitution | The standalone validator enforces signature, issuer, audience, access-token type when available, scopes, algorithm, key compatibility, and bounded claims | Wire validation into the request pipeline without credential fallback |
 | Ambiguous credentials | The domain parser rejects duplicate, combined, malformed, and non-Bearer Authorization values | Apply the parser before cryptographic validation |
 | Missing authorization policy | The global policy evaluator denies when no scope or group allow rule is configured | Wire policy evaluation after trusted principal creation |
 
 ## Known bootstrap limitation
 
-OIDC discovery, cryptographic bearer validation, request-pipeline authorization enforcement, browser sessions, and device authorization are not implemented. The bearer parser and policy evaluator added in Step 2 are deliberately not wired to accept requests before trusted principal creation exists. The development bypass is solely for local proxy testing and is unsafe for shared environments.
+Request-pipeline authentication and authorization enforcement, browser sessions,
+and device authorization are not implemented. OIDC discovery, bounded JWKS
+caching, and standalone cryptographic access-token validation exist, but are
+deliberately not wired to accept requests until Step 6 joins the components. The
+development bypass is solely for local proxy testing and is unsafe for shared
+environments.

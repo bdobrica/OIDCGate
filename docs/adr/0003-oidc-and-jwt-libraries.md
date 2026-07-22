@@ -14,10 +14,13 @@ controls plus testable JWKS behavior.
 
 Use `github.com/coreos/go-oidc/v3` for OIDC discovery and ID-token verification,
 `golang.org/x/oauth2` for authorization-code and device-flow protocol support,
-and `github.com/lestrrat-go/jwx/v2` for local JWT/JWK parsing and verification.
+and `github.com/lestrrat-go/jwx/v3` for local JWT/JWK parsing and verification.
 Wrap these libraries behind small internal interfaces. OIDCGate owns issuer,
 audience, algorithm, claim, size, cache, and authorization policy enforcement;
 library defaults are not treated as policy.
+
+The original decision named `jwx/v2`; implementation moved to the maintained
+`v3` major after the module proxy marked `v2` deprecated.
 
 ## Consequences
 

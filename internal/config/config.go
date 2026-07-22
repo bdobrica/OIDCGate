@@ -33,12 +33,20 @@ type Upstream struct {
 }
 
 type OIDC struct {
-	Issuer           string        `yaml:"issuer"`
-	Audience         string        `yaml:"audience"`
-	DiscoveryTimeout time.Duration `yaml:"discovery_timeout"`
-	DeviceClientID   string        `yaml:"device_client_id"`
-	DeviceScopes     []string      `yaml:"device_scopes"`
-	ServiceID        string        `yaml:"service_id"`
+	Issuer                   string        `yaml:"issuer"`
+	Audience                 string        `yaml:"audience"`
+	DiscoveryTimeout         time.Duration `yaml:"discovery_timeout"`
+	DeviceClientID           string        `yaml:"device_client_id"`
+	DeviceScopes             []string      `yaml:"device_scopes"`
+	ServiceID                string        `yaml:"service_id"`
+	AllowedSigningAlgorithms []string      `yaml:"allowed_signing_algorithms"`
+	ClockSkew                time.Duration `yaml:"clock_skew"`
+	AuthorizedClientIDs      []string      `yaml:"authorized_client_ids"`
+	RequiredClaims           []string      `yaml:"required_claims"`
+	MaxTokenSize             int           `yaml:"max_token_size"`
+	MaxClaimsSize            int           `yaml:"max_claims_size"`
+	MaxClaimValueSize        int           `yaml:"max_claim_value_size"`
+	MaxListItems             int           `yaml:"max_list_items"`
 }
 
 type Authorization struct {
@@ -80,8 +88,16 @@ func Load(path string) (Config, error) {
 
 func defaults() Config {
 	return Config{
-		Server:        Server{ListenAddress: "0.0.0.0:4180", ShutdownTimeout: 15 * time.Second},
-		OIDC:          OIDC{DiscoveryTimeout: 10 * time.Second},
+		Server: Server{ListenAddress: "0.0.0.0:4180", ShutdownTimeout: 15 * time.Second},
+		OIDC: OIDC{
+			DiscoveryTimeout:         10 * time.Second,
+			AllowedSigningAlgorithms: []string{"RS256"},
+			ClockSkew:                30 * time.Second,
+			MaxTokenSize:             16 << 10,
+			MaxClaimsSize:            12 << 10,
+			MaxClaimValueSize:        4 << 10,
+			MaxListItems:             100,
+		},
 		Authorization: Authorization{GroupClaim: "groups", GroupMatch: "any"},
 		Headers:       Headers{Subject: "X-OIDCGate-Subject", User: "X-OIDCGate-User", Email: "X-OIDCGate-Email", Groups: "X-OIDCGate-Groups", AuthMethod: "X-OIDCGate-Auth-Method"},
 	}
@@ -115,6 +131,23 @@ func (c Config) Validate() error {
 		if c.OIDC.DiscoveryTimeout <= 0 {
 			problems = append(problems, errors.New("oidc.discovery_timeout must be positive"))
 		}
+		if len(c.OIDC.AllowedSigningAlgorithms) == 0 {
+			problems = append(problems, errors.New("oidc.allowed_signing_algorithms must not be empty"))
+		}
+		for _, algorithm := range c.OIDC.AllowedSigningAlgorithms {
+			if !isSupportedAsymmetricAlgorithm(algorithm) {
+				problems = append(problems, fmt.Errorf("oidc.allowed_signing_algorithms contains unsupported or symmetric algorithm %q", algorithm))
+			}
+		}
+		if c.OIDC.ClockSkew < 0 || c.OIDC.ClockSkew > 5*time.Minute {
+			problems = append(problems, errors.New("oidc.clock_skew must be between zero and five minutes"))
+		}
+		if c.OIDC.MaxTokenSize <= 0 || c.OIDC.MaxClaimsSize <= 0 || c.OIDC.MaxClaimValueSize <= 0 || c.OIDC.MaxListItems <= 0 {
+			problems = append(problems, errors.New("oidc token and claim limits must be positive"))
+		}
+		if c.OIDC.MaxClaimsSize > c.OIDC.MaxTokenSize {
+			problems = append(problems, errors.New("oidc.max_claims_size must not exceed oidc.max_token_size"))
+		}
 	}
 	if c.Authorization.GroupMatch != "" && c.Authorization.GroupMatch != "any" && c.Authorization.GroupMatch != "all" {
 		problems = append(problems, errors.New("authorization.group_match must be any or all"))
@@ -128,4 +161,13 @@ func (c Config) Validate() error {
 		return fmt.Errorf("invalid configuration: %w", errors.Join(problems...))
 	}
 	return nil
+}
+
+func isSupportedAsymmetricAlgorithm(algorithm string) bool {
+	switch algorithm {
+	case "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA", "Ed25519":
+		return true
+	default:
+		return false
+	}
 }

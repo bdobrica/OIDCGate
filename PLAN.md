@@ -1471,16 +1471,16 @@ Candidate deliverables:
 - [x] Implement forced refresh for unknown `kid`.
 - [x] Add refresh rate limiting.
 - [x] Parse bearer headers strictly.
-- [ ] Validate signature and algorithm.
-- [ ] Validate issuer.
-- [ ] Validate audience.
-- [ ] Validate time claims.
-- [ ] Validate required scopes.
-- [ ] Extract groups.
-- [ ] Normalize principal.
+- [x] Validate signature and algorithm.
+- [x] Validate issuer.
+- [x] Validate audience.
+- [x] Validate time claims.
+- [x] Validate required scopes.
+- [x] Extract groups.
+- [x] Normalize principal.
 - [ ] Add authorization middleware.
 - [x] Add structured authentication errors.
-- [ ] Add unit and integration tests.
+- [x] Add validator unit tests; request-pipeline integration tests remain in Step 6.
 
 ### P0: Proxy
 
