@@ -616,15 +616,19 @@ Planned operational endpoints:
 /_oidcgate/metrics
 ```
 
-Planned telemetry includes:
+The current baseline telemetry includes:
 
-- Structured JSON or text logs.
-- Request IDs.
+- Structured JSON or text request and audit logs.
+- Request IDs and stable route classifications.
 - Authentication and authorization result counters.
 - Request and upstream latency histograms.
-- Browser login metrics.
 - JWKS refresh metrics.
-- Sanitized audit events.
+- Sanitized authentication, authorization, proxy, discovery, and JWKS audit events.
+
+Browser login and session metrics will be added with those features. Metric labels
+use bounded classifications rather than raw paths, users, groups, token IDs, or
+provider error strings. Audit logs use a one-way truncated subject hash for
+correlation and pass through centralized field and credential redaction.
 
 OIDCGate must never log authorization headers, cookies, tokens, authorization codes, device codes, PKCE verifiers, or encryption keys.
 
@@ -654,6 +658,13 @@ available during a provider outage, while readiness fails closed when discovery
 metadata or a fresh usable key set is unavailable. Authentication and
 authorization audit logs contain classifications and normalized identifiers,
 never bearer tokens or authorization headers.
+
+The public Prometheus endpoint now reports bounded request, authentication,
+authorization, token-validation, JWKS-refresh, and upstream counters and
+latencies. Structured audit events cover discovery through proxy completion.
+Central redaction removes credential-bearing fields, and tests prevent raw
+subjects, claims, cookies, bearer tokens, authorization codes, and secrets from
+appearing in telemetry.
 
 The example configuration enables `development.allow_unauthenticated` only so
 the proxy path can be tested locally. Never use that switch in a shared or

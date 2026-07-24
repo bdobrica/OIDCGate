@@ -27,6 +27,7 @@ type Options struct {
 	MaxDocumentSize    int64
 	MaxKeys            int
 	Now                func() time.Time
+	OnRefresh          func(forced bool, err error)
 }
 
 type Cache struct {
@@ -165,6 +166,9 @@ func (c *Cache) refresh(ctx context.Context, forced bool) error {
 		c.mu.Unlock()
 
 		err := c.fetch(ctx, etag, modified)
+		if c.options.OnRefresh != nil {
+			c.options.OnRefresh(forced, err)
+		}
 		c.mu.Lock()
 		c.lastRefreshErr = err
 		c.refreshing = nil

@@ -140,9 +140,43 @@ func TestBearerAuthenticationAndGlobalAuthorizationPipeline(t *testing.T) {
 	sensitiveToken := signPipelineToken(t, privateKey, validClaims())
 	request := httptest.NewRequest(http.MethodGet, "http://gate.test/private", nil)
 	request.Header.Set("Authorization", "Bearer "+sensitiveToken)
+	request.Header.Set("Cookie", "session=top-secret-cookie")
 	handler.ServeHTTP(httptest.NewRecorder(), request)
-	if strings.Contains(logs.String(), sensitiveToken) || strings.Contains(logs.String(), "Authorization") {
+	if strings.Contains(logs.String(), sensitiveToken) ||
+		strings.Contains(logs.String(), "top-secret-cookie") ||
+		strings.Contains(logs.String(), "user-123") ||
+		strings.Contains(logs.String(), `"claims"`) {
 		t.Fatal("audit logs contain bearer credential material")
+	}
+	for _, event := range []string{"authentication", "authorization", "proxy", "discovery", "jwks"} {
+		if !strings.Contains(logs.String(), `"event_kind":"`+event+`"`) {
+			t.Errorf("audit logs missing %s event: %s", event, logs.String())
+		}
+	}
+
+	metricsResponse := httptest.NewRecorder()
+	handler.ServeHTTP(metricsResponse, httptest.NewRequest(http.MethodGet, "http://gate.test/_oidcgate/metrics", nil))
+	if metricsResponse.Code != http.StatusOK {
+		t.Fatalf("metrics status=%d body=%s", metricsResponse.Code, metricsResponse.Body.String())
+	}
+	for _, metric := range []string{
+		"oidcgate_http_requests_total",
+		"oidcgate_http_request_duration_seconds",
+		"oidcgate_authentication_total",
+		"oidcgate_authorization_total",
+		"oidcgate_token_validation_total",
+		"oidcgate_jwks_refresh_total",
+		"oidcgate_upstream_requests_total",
+		"oidcgate_upstream_request_duration_seconds",
+	} {
+		if !strings.Contains(metricsResponse.Body.String(), metric) {
+			t.Errorf("metrics output missing %s", metric)
+		}
+	}
+	if strings.Contains(metricsResponse.Body.String(), "user-123") ||
+		strings.Contains(metricsResponse.Body.String(), "/private") ||
+		strings.Contains(metricsResponse.Body.String(), "engineering") {
+		t.Fatal("high-cardinality identity or path appeared in metrics")
 	}
 }
 

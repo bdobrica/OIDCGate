@@ -1552,11 +1552,11 @@ Candidate deliverables:
 ### P1: Operations and hardening
 
 - [ ] Add session-key rotation.
-- [ ] Add JWKS cache metrics.
+- [x] Add JWKS cache metrics.
 - [ ] Add login rate limits.
 - [ ] Add token-size limit.
 - [ ] Add group-count and claim-size limits.
-- [ ] Add sanitized audit events.
+- [x] Add sanitized audit events.
 - [ ] Add profiling only behind an explicitly disabled-by-default admin listener.
 - [ ] Add fuzz tests.
 - [ ] Add load tests.

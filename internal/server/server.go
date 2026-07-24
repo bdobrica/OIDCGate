@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"time"
 
 	"github.com/bdobr/oidcgate/internal/apierror"
@@ -19,10 +20,14 @@ import (
 	"github.com/bdobr/oidcgate/internal/discovery"
 	"github.com/bdobr/oidcgate/internal/jwks"
 	gateproxy "github.com/bdobr/oidcgate/internal/proxy"
+	"github.com/bdobr/oidcgate/internal/telemetry"
 	"github.com/bdobr/oidcgate/pkg/protocol"
+	"github.com/felixge/httpsnoop"
 )
 
 func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerClient *http.Client) (http.Handler, error) {
+	logger = telemetry.RedactingLogger(logger)
+	metrics := telemetry.NewMetrics()
 	target, err := url.Parse(cfg.Upstream.URL)
 	if err != nil {
 		return nil, err
@@ -31,7 +36,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 		Subject: cfg.Headers.Subject, User: cfg.Headers.User, Email: cfg.Headers.Email,
 		Groups: cfg.Headers.Groups, AuthMethod: cfg.Headers.AuthMethod,
 	}
-	upstream := gateproxy.New(target, cfg.Upstream.PreserveHost, identityHeaders)
+	rawUpstream := gateproxy.New(target, cfg.Upstream.PreserveHost, identityHeaders)
+	upstream := observeUpstream(logger, metrics, rawUpstream)
 	discoveryReady := cfg.Development.AllowUnauthenticated
 	discoveryReason := ""
 	var keyCache *jwks.Cache
@@ -45,8 +51,26 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 		metadata, discoveryErr := discovery.Fetch(discoveryCtx, providerClient, cfg.OIDC.Issuer)
 		cancel()
 		if discoveryErr == nil {
+			telemetry.Audit(logger, slog.LevelInfo, "discovery", "success", slog.String("issuer", cfg.OIDC.Issuer))
 			discoveryReady = true
-			keyCache = jwks.New(providerClient, metadata.JWKSURI, jwks.Options{RequestTimeout: timeout})
+			var firstRefresh atomic.Bool
+			keyCache = jwks.New(providerClient, metadata.JWKSURI, jwks.Options{
+				RequestTimeout: timeout,
+				OnRefresh: func(forced bool, refreshErr error) {
+					trigger := "periodic"
+					if forced {
+						trigger = "unknown_kid"
+					} else if !firstRefresh.Swap(true) {
+						trigger = "startup"
+					}
+					result, level := "success", slog.LevelInfo
+					if refreshErr != nil {
+						result, level = "error", slog.LevelWarn
+					}
+					metrics.JWKSRefresh(result, trigger)
+					telemetry.Audit(logger, level, "jwks", result, slog.String("trigger", trigger))
+				},
+			})
 			if refreshErr := keyCache.Refresh(ctx); refreshErr != nil {
 				if ctx.Err() != nil {
 					return nil, fmt.Errorf("initial JWKS refresh canceled: %w", ctx.Err())
@@ -76,12 +100,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 			return nil, fmt.Errorf("OIDC discovery canceled: %w", ctx.Err())
 		} else {
 			discoveryReason = "oidc_discovery_unavailable"
+			telemetry.Audit(logger, slog.LevelWarn, "discovery", "error", slog.String("issuer", cfg.OIDC.Issuer), slog.String("error_code", discoveryReason))
 			logger.Error("OIDC discovery failed", "error", discoveryErr)
 		}
 	}
 	protected := http.Handler(upstream)
 	if !cfg.Development.AllowUnauthenticated {
-		protected = authenticateAndAuthorize(logger, validator, authz.Policy{
+		protected = authenticateAndAuthorize(logger, metrics, validator, authz.Policy{
 			RequiredScopes: cfg.Authorization.RequiredScopes,
 			AllowedGroups:  cfg.Authorization.AllowedGroups,
 			GroupMatch:     authz.GroupMatch(cfg.Authorization.GroupMatch),
@@ -105,30 +130,36 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 	mux.HandleFunc("GET /_oidcgate/config", func(w http.ResponseWriter, _ *http.Request) {
 		jsonResponse(w, http.StatusOK, protocol.ServiceMetadata{Version: 1, Issuer: cfg.OIDC.Issuer, DeviceClientID: cfg.OIDC.DeviceClientID, Scopes: cfg.OIDC.DeviceScopes, Audience: cfg.OIDC.Audience, TokenTransport: "authorization_bearer", ServiceID: cfg.OIDC.ServiceID})
 	})
+	mux.Handle("GET /_oidcgate/metrics", metrics.Handler())
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		protected.ServeHTTP(w, r)
 	})
-	return requestLog(logger, mux), nil
+	return requestLog(logger, metrics, mux), nil
 }
 
-func authenticateAndAuthorize(logger *slog.Logger, validator *authn.TokenValidator, policy authz.Policy, next http.Handler) http.Handler {
+func authenticateAndAuthorize(logger *slog.Logger, metrics *telemetry.Metrics, validator *authn.TokenValidator, policy authz.Policy, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, present, publicErr := authn.ParseBearer(r.Header)
 		if publicErr != nil {
+			metrics.Authentication("bearer", "denied")
+			metrics.TokenValidation("invalid", string(publicErr.Code))
 			writeAuthenticationError(w, *publicErr)
-			logger.Warn("authentication denied", "method", r.Method, "path", r.URL.Path, "error_code", publicErr.Code)
+			telemetry.Audit(logger, slog.LevelWarn, "authentication", "denied", slog.String("auth_method", "bearer"), slog.String("error_code", string(publicErr.Code)))
 			return
 		}
 		if !present {
 			publicErr = &apierror.Error{Code: apierror.CodeAuthenticationRequired, Message: "Send a valid bearer access token."}
+			metrics.Authentication("none", "required")
 			writeAuthenticationError(w, *publicErr)
-			logger.Info("authentication required", "method", r.Method, "path", r.URL.Path, "error_code", publicErr.Code)
+			telemetry.Audit(logger, slog.LevelInfo, "authentication", "required", slog.String("auth_method", "none"), slog.String("error_code", string(publicErr.Code)))
 			return
 		}
 		if validator == nil {
 			publicErr = &apierror.Error{Code: apierror.CodeOIDCProviderUnavailable, Message: "The identity provider is temporarily unavailable."}
+			metrics.Authentication("bearer", "unavailable")
+			metrics.TokenValidation("unavailable", string(publicErr.Code))
 			apierror.WriteJSON(w, http.StatusServiceUnavailable, *publicErr)
-			logger.Warn("authentication unavailable", "method", r.Method, "path", r.URL.Path, "error_code", publicErr.Code)
+			telemetry.Audit(logger, slog.LevelWarn, "authentication", "unavailable", slog.String("auth_method", "bearer"), slog.String("error_code", string(publicErr.Code)))
 			return
 		}
 
@@ -136,27 +167,35 @@ func authenticateAndAuthorize(logger *slog.Logger, validator *authn.TokenValidat
 		if err != nil {
 			var validationErr *authn.ValidationError
 			code := apierror.CodeInvalidBearerToken
-			reason := "token validation failed"
 			if errors.As(err, &validationErr) {
 				code = validationErr.Code
-				reason = validationErr.Reason
 			}
 			if code == apierror.CodeOIDCProviderUnavailable {
+				metrics.Authentication("bearer", "unavailable")
+				metrics.TokenValidation("unavailable", string(code))
 				apierror.WriteJSON(w, http.StatusServiceUnavailable, apierror.Error{Code: code, Message: "The identity provider is temporarily unavailable."})
-				logger.Warn("authentication unavailable", "method", r.Method, "path", r.URL.Path, "error_code", code, "reason", reason)
+				telemetry.Audit(logger, slog.LevelWarn, "authentication", "unavailable", slog.String("auth_method", "bearer"), slog.String("error_code", string(code)))
 				return
 			}
+			metrics.Authentication("bearer", "denied")
+			metrics.TokenValidation("invalid", string(code))
 			publicErr = &apierror.Error{Code: code, Message: authenticationMessage(code)}
 			writeAuthenticationError(w, *publicErr)
-			logger.Warn("authentication denied", "method", r.Method, "path", r.URL.Path, "error_code", code, "reason", reason)
+			telemetry.Audit(logger, slog.LevelWarn, "authentication", "denied", slog.String("auth_method", "bearer"), slog.String("error_code", string(code)))
 			return
 		}
+		metrics.Authentication("bearer", "allowed")
+		metrics.TokenValidation("valid", "none")
+		subjectHash := telemetry.SubjectHash(principal.Subject)
+		telemetry.Audit(logger, slog.LevelInfo, "authentication", "allowed", slog.String("auth_method", principal.AuthMethod), slog.String("principal_subject_hash", subjectHash), slog.String("issuer", principal.Issuer))
 		if denied := policy.Authorize(principal); denied != nil {
+			metrics.Authorization("denied", string(denied.Code))
 			apierror.WriteJSON(w, http.StatusForbidden, *denied)
-			logger.Warn("authorization denied", "method", r.Method, "path", r.URL.Path, "error_code", denied.Code, "subject", principal.Subject)
+			telemetry.Audit(logger, slog.LevelWarn, "authorization", "denied", slog.String("error_code", string(denied.Code)), slog.String("principal_subject_hash", subjectHash), slog.String("policy_name", "global"))
 			return
 		}
-		logger.Info("authorization allowed", "method", r.Method, "path", r.URL.Path, "subject", principal.Subject, "auth_method", principal.AuthMethod)
+		metrics.Authorization("allowed", "none")
+		telemetry.Audit(logger, slog.LevelInfo, "authorization", "allowed", slog.String("principal_subject_hash", subjectHash), slog.String("policy_name", "global"))
 		next.ServeHTTP(w, r.WithContext(authn.WithPrincipal(r.Context(), principal)))
 	})
 }
@@ -183,7 +222,7 @@ func authenticationMessage(code apierror.Code) string {
 	}
 }
 
-func requestLog(logger *slog.Logger, next http.Handler) http.Handler {
+func requestLog(logger *slog.Logger, metrics *telemetry.Metrics, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		requestID := r.Header.Get("X-Request-ID")
@@ -193,8 +232,29 @@ func requestLog(logger *slog.Logger, next http.Handler) http.Handler {
 			requestID = hex.EncodeToString(b[:])
 		}
 		w.Header().Set("X-Request-ID", requestID)
-		next.ServeHTTP(w, r)
-		logger.Info("request completed", "request_id", requestID, "method", r.Method, "path", r.URL.Path, "duration_ms", time.Since(start).Milliseconds())
+		captured := httpsnoop.CaptureMetrics(next, w, r)
+		duration := time.Since(start)
+		route := telemetry.Route(r.URL.Path)
+		metrics.ObserveHTTP(r.Method, route, captured.Code, duration)
+		logger.Info("request completed", "request_id", requestID, "method", r.Method, "route", route, "status", captured.Code, "duration_ms", duration.Milliseconds())
+	})
+}
+
+func observeUpstream(logger *slog.Logger, metrics *telemetry.Metrics, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		captured := httpsnoop.CaptureMetrics(next, w, r)
+		duration := time.Since(start)
+		metrics.ObserveUpstream(captured.Code, duration)
+		attrs := []slog.Attr{slog.Int("upstream_status", captured.Code), slog.Int64("duration_ms", duration.Milliseconds())}
+		if principal, ok := authn.PrincipalFromContext(r.Context()); ok {
+			attrs = append(attrs, slog.String("principal_subject_hash", telemetry.SubjectHash(principal.Subject)))
+		}
+		level, result := slog.LevelInfo, "success"
+		if captured.Code >= http.StatusBadGateway {
+			level, result = slog.LevelWarn, "error"
+		}
+		telemetry.Audit(logger, level, "proxy", result, attrs...)
 	})
 }
 

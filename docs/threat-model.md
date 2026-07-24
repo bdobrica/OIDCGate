@@ -15,7 +15,8 @@ This is the bootstrap threat model. It must evolve with each authentication feat
 | --- | --- | --- |
 | Proxy bypass | Sidecar documentation requires exposing only the gate port | Add Kubernetes and NetworkPolicy examples |
 | Forged identity | Built-in and configured identity headers are removed case-insensitively, then only normalized principal fields are injected | Extend coverage when additional identity fields or route policies are added |
-| Credential leakage | Authorization and Cookie headers are not forwarded or logged; request-pipeline tests assert bearer material is absent from audit logs | Extend centralized redaction regression tests as telemetry grows |
+| Credential leakage | Authorization and Cookie headers are not forwarded; centralized structured-log redaction covers credentials, codes, secrets, and claims; request-pipeline tests assert tokens, cookies, raw subjects, and claims are absent from audit logs | Extend centralized redaction regression tests as telemetry grows |
+| Telemetry cardinality exhaustion | Prometheus labels use fixed method, route, result, reason, trigger, and status-class sets; raw paths, users, groups, token IDs, and provider errors are excluded | Review every new metric label against the bounded-label tests |
 | Open access | Authentication is deny-by-default; unauthenticated proxying requires an explicit development switch | Remove the switch from production examples |
 | Upstream failure disclosure | Clients receive a stable, generic JSON error | Add sanitized internal failure logging |
 | Open redirect | No browser redirects exist yet | Add relative-path validation before browser flow |
