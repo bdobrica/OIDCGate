@@ -152,15 +152,65 @@ func (c Config) Validate() error {
 	if c.Authorization.GroupMatch != "" && c.Authorization.GroupMatch != "any" && c.Authorization.GroupMatch != "all" {
 		problems = append(problems, errors.New("authorization.group_match must be any or all"))
 	}
-	for name, value := range map[string]string{"headers.subject": c.Headers.Subject, "headers.user": c.Headers.User, "headers.email": c.Headers.Email, "headers.groups": c.Headers.Groups, "headers.auth_method": c.Headers.AuthMethod} {
+	identityHeaders := []struct {
+		name  string
+		value string
+	}{
+		{name: "headers.subject", value: c.Headers.Subject},
+		{name: "headers.user", value: c.Headers.User},
+		{name: "headers.email", value: c.Headers.Email},
+		{name: "headers.groups", value: c.Headers.Groups},
+		{name: "headers.auth_method", value: c.Headers.AuthMethod},
+	}
+	seenIdentityHeaders := make(map[string]string, len(identityHeaders))
+	for _, identityHeader := range identityHeaders {
+		name, value := identityHeader.name, identityHeader.value
 		if value == "" {
 			problems = append(problems, fmt.Errorf("%s must not be empty", name))
+			continue
+		}
+		if !validHTTPHeaderName(value) {
+			problems = append(problems, fmt.Errorf("%s must be a valid HTTP header name", name))
+			continue
+		}
+		canonical := strings.ToLower(value)
+		if reservedIdentityHeader(canonical) {
+			problems = append(problems, fmt.Errorf("%s must not use reserved header %q", name, value))
+		}
+		if previous, duplicate := seenIdentityHeaders[canonical]; duplicate {
+			problems = append(problems, fmt.Errorf("%s duplicates %s", name, previous))
+		} else {
+			seenIdentityHeaders[canonical] = name
 		}
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("invalid configuration: %w", errors.Join(problems...))
 	}
 	return nil
+}
+
+func validHTTPHeaderName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, char := range name {
+		if char > 127 || !strings.ContainsRune("!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", char) {
+			return false
+		}
+	}
+	return true
+}
+
+func reservedIdentityHeader(name string) bool {
+	switch name {
+	case "authorization", "proxy-authorization", "cookie", "set-cookie", "host",
+		"content-length", "connection", "keep-alive", "proxy-authenticate",
+		"trailer", "transfer-encoding", "upgrade", "forwarded",
+		"x-forwarded-for", "x-forwarded-host", "x-forwarded-proto":
+		return true
+	default:
+		return false
+	}
 }
 
 func isSupportedAsymmetricAlgorithm(algorithm string) bool {

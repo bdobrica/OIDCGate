@@ -86,6 +86,27 @@ func TestLoadRejectsInvalidGroupMatch(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsUnsafeIdentityHeaders(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  string
+	}{
+		{name: "invalid name", value: "Invalid Header", want: "valid HTTP header name"},
+		{name: "reserved credential", value: "Authorization", want: "reserved header"},
+		{name: "duplicate field", value: "x-oidcgate-user", want: "duplicates headers."},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			path := writeConfig(t, "server:\n  external_url: https://tool.example.test\nupstream:\n  url: http://127.0.0.1:8080\ndevelopment:\n  allow_unauthenticated: true\nheaders:\n  subject: "+test.value+"\n")
+			_, err := Load(path)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("expected %q error, got %v", test.want, err)
+			}
+		})
+	}
+}
+
 func writeConfig(t *testing.T, body string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.yaml")

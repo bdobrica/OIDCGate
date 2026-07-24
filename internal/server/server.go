@@ -27,7 +27,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 	if err != nil {
 		return nil, err
 	}
-	identityHeaders := []string{cfg.Headers.Subject, cfg.Headers.User, cfg.Headers.Email, cfg.Headers.Groups, cfg.Headers.AuthMethod}
+	identityHeaders := gateproxy.IdentityHeaders{
+		Subject: cfg.Headers.Subject, User: cfg.Headers.User, Email: cfg.Headers.Email,
+		Groups: cfg.Headers.Groups, AuthMethod: cfg.Headers.AuthMethod,
+	}
 	upstream := gateproxy.New(target, cfg.Upstream.PreserveHost, identityHeaders)
 	discoveryReady := cfg.Development.AllowUnauthenticated
 	discoveryReason := ""
@@ -154,7 +157,7 @@ func authenticateAndAuthorize(logger *slog.Logger, validator *authn.TokenValidat
 			return
 		}
 		logger.Info("authorization allowed", "method", r.Method, "path", r.URL.Path, "subject", principal.Subject, "auth_method", principal.AuthMethod)
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(authn.WithPrincipal(r.Context(), principal)))
 	})
 }
 

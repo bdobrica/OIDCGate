@@ -25,8 +25,10 @@ func TestBearerAuthenticationAndGlobalAuthorizationPipeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	var upstreamRequests atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	upstreamHeaders := make(chan http.Header, 2)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		upstreamRequests.Add(1)
+		upstreamHeaders <- request.Header.Clone()
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer upstream.Close()
@@ -57,6 +59,7 @@ func TestBearerAuthenticationAndGlobalAuthorizationPipeline(t *testing.T) {
 			"iss": provider.URL, "aud": "api://oidcgate", "sub": "user-123",
 			"exp": now.Add(time.Hour).Unix(), "iat": now.Add(-time.Minute).Unix(),
 			"scp": []string{"oidcgate.access"}, "groups": []string{"engineering"},
+			"preferred_username": "ada", "email": "ada@example.test",
 		}
 	}
 	tests := []struct {
@@ -117,6 +120,19 @@ func TestBearerAuthenticationAndGlobalAuthorizationPipeline(t *testing.T) {
 			gotReach := upstreamRequests.Load() == before+1
 			if gotReach != test.reaches {
 				t.Fatalf("upstream reached=%v, want %v", gotReach, test.reaches)
+			}
+			if test.reaches {
+				headers := <-upstreamHeaders
+				if headers.Get("Authorization") != "" {
+					t.Fatal("bearer credential reached upstream")
+				}
+				if headers.Get("X-OIDCGate-Subject") != "user-123" ||
+					headers.Get("X-OIDCGate-User") != "ada" ||
+					headers.Get("X-OIDCGate-Email") != "ada@example.test" ||
+					headers.Get("X-OIDCGate-Groups") != "engineering" ||
+					headers.Get("X-OIDCGate-Auth-Method") != "bearer" {
+					t.Fatalf("normalized identity headers=%v", headers)
+				}
 			}
 		})
 	}

@@ -1322,9 +1322,11 @@ Exit criteria:
 ## Milestone 1: Core authenticated reverse proxy
 
 Current status: bearer authentication and global scope/group authorization are
-enforced in the production request pipeline. Trusted identity-header injection,
-baseline metrics, and the remaining hardened proxy behavior are subsequent
-increments.
+enforced in the production request pipeline. The authenticated proxy boundary
+now strips credentials and forged identity, injects configured normalized
+identity fields, preserves upstream cookies and path/query behavior, and
+propagates cancellation. Baseline metrics and the remaining hardened streaming
+proxy behavior are subsequent increments.
 
 Deliverables:
 
@@ -1491,9 +1493,9 @@ Candidate deliverables:
 
 - [x] Configure one upstream.
 - [x] Strip identity headers.
-- [ ] Inject normalized identity headers.
+- [x] Inject normalized identity headers.
 - [x] Handle upstream errors.
-- [ ] Support request cancellation.
+- [x] Support request cancellation.
 - [ ] Test WebSockets.
 - [ ] Test streaming.
 - [x] Test escaped paths and query strings.

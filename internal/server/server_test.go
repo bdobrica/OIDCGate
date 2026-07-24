@@ -157,5 +157,9 @@ func productionTestConfig(upstream, issuer string) config.Config {
 			MaxListItems:             100,
 		},
 		Authorization: config.Authorization{RequiredScopes: []string{"oidcgate.access"}, GroupClaim: "groups", GroupMatch: "any"},
+		Headers: config.Headers{
+			Subject: "X-OIDCGate-Subject", User: "X-OIDCGate-User", Email: "X-OIDCGate-Email",
+			Groups: "X-OIDCGate-Groups", AuthMethod: "X-OIDCGate-Auth-Method",
+		},
 	}
 }

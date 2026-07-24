@@ -642,6 +642,13 @@ JSON `403` responses, and neither class of rejected request reaches the
 upstream. A malformed bearer credential never falls back to another
 authentication mode.
 
+After authorization succeeds, the proxy removes all incoming built-in and
+configured identity headers and the bearer credential. It then injects only the
+configured subject, username, email, groups, and authentication-method headers
+from the normalized principal. Upstream application cookies, escaped paths, and
+query strings are preserved, and client cancellation propagates to the
+upstream request.
+
 Discovery and the bounded JWKS cache control readiness. Liveness remains
 available during a provider outage, while readiness fails closed when discovery
 metadata or a fresh usable key set is unavailable. Authentication and

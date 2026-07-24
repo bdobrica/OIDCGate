@@ -99,6 +99,7 @@ func TestTokenValidatorRejectsTrustAndClaimFailures(t *testing.T) {
 		{name: "unauthorized client", mutate: claim("cid", "browser-client"), options: TokenOptions{AuthorizedClientIDs: []string{"cli-client"}}, wantCode: apierror.CodeInvalidBearerToken},
 		{name: "missing authorized client", options: TokenOptions{AuthorizedClientIDs: []string{"cli-client"}}, wantCode: apierror.CodeInvalidBearerToken},
 		{name: "invalid groups", mutate: claim("groups", []any{"engineering", 7}), wantCode: apierror.CodeInvalidBearerToken},
+		{name: "header control in identity", mutate: claim("preferred_username", "ada\r\nX-Forged: true"), wantCode: apierror.CodeInvalidBearerToken},
 		{name: "wrong signature", signingKey: otherKey, wantCode: apierror.CodeInvalidBearerToken},
 		{name: "unknown key", mutate: header("kid", "missing"), wantCode: apierror.CodeInvalidBearerToken},
 		{name: "critical header", mutate: header("crit", []string{"custom"}), wantCode: apierror.CodeInvalidBearerToken},

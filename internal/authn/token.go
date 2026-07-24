@@ -403,8 +403,8 @@ func containsAll(values, wanted []string) bool {
 func checkClaimBounds(value any, maxString, maxItems int) error {
 	switch typed := value.(type) {
 	case string:
-		if len(typed) > maxString {
-			return errors.New("string too large")
+		if len(typed) > maxString || strings.ContainsAny(typed, "\r\n\x00") {
+			return errors.New("string is unsafe or too large")
 		}
 	case []any:
 		if len(typed) > maxItems {
