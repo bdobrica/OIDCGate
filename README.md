@@ -634,24 +634,23 @@ OIDCGate must never log authorization headers, cookies, tokens, authorization co
 
 The repository now contains the Milestone 0 server foundation: strict YAML configuration, server and CLI command skeletons, liveness/readiness and public metadata endpoints, structured request logging, a reverse proxy that strips credentials and forged identity headers, a development echo service, tests, and CI.
 
-Authentication is deliberately fail-closed while OIDC validation is being built. The example configuration enables `development.allow_unauthenticated` only so the proxy path can be tested locally. Never use that switch in a shared or production environment.
+Production requests now require a provider-issued bearer access token. OIDCGate
+performs strict header parsing and local JWT validation, normalizes a principal,
+then enforces the configured global scope/group policy before proxying. Invalid
+credentials return stable JSON `401` responses, policy denials return stable
+JSON `403` responses, and neither class of rejected request reaches the
+upstream. A malformed bearer credential never falls back to another
+authentication mode.
 
-The authentication domain now includes strict bearer-header parsing, a
-token-free normalized principal, stable JSON errors, and deny-by-default global
-scope/group policy evaluation. These components do not accept tokens yet;
-cryptographic validation and server-pipeline integration remain later steps.
+Discovery and the bounded JWKS cache control readiness. Liveness remains
+available during a provider outage, while readiness fails closed when discovery
+metadata or a fresh usable key set is unavailable. Authentication and
+authorization audit logs contain classifications and normalized identifiers,
+never bearer tokens or authorization headers.
 
-Production startup now performs a cancellable OIDC discovery request with a
-configurable timeout. The configured and discovered issuers must match exactly,
-and all provider endpoints must use HTTPS. Liveness remains available during a
-provider outage, while readiness reports `oidc_discovery_unavailable`. Token
-validation remains fail-closed until a later step.
-
-The discovered JWKS is now cached with bounded document and key counts,
-HTTP freshness semantics, conditional and periodic refreshes, and deduplicated,
-rate-limited refresh on an unknown key ID. A transient provider failure keeps
-an unexpired key set usable; readiness fails closed once no fresh key set is
-available. Token signatures are still not accepted until the next step.
+The example configuration enables `development.allow_unauthenticated` only so
+the proxy path can be tested locally. Never use that switch in a shared or
+production environment.
 
 To try the current slice, run these in separate terminals:
 

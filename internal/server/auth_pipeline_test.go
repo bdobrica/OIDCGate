@@ -1,0 +1,176 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"log/slog"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestBearerAuthenticationAndGlobalAuthorizationPipeline(t *testing.T) {
+	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var upstreamRequests atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamRequests.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer upstream.Close()
+
+	var provider *httptest.Server
+	provider = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/keys" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"keys": []any{rsaPublicJWK(&privateKey.PublicKey, "pipeline-key")}})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"issuer": provider.URL, "authorization_endpoint": provider.URL + "/authorize",
+			"token_endpoint": provider.URL + "/token", "jwks_uri": provider.URL + "/keys",
+		})
+	}))
+	defer provider.Close()
+
+	cfg := productionTestConfig(upstream.URL, provider.URL)
+	cfg.Authorization.AllowedGroups = []string{"engineering"}
+	var logs bytes.Buffer
+	handler, err := New(context.Background(), cfg, slog.New(slog.NewJSONHandler(&logs, nil)), provider.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	validClaims := func() map[string]any {
+		return map[string]any{
+			"iss": provider.URL, "aud": "api://oidcgate", "sub": "user-123",
+			"exp": now.Add(time.Hour).Unix(), "iat": now.Add(-time.Minute).Unix(),
+			"scp": []string{"oidcgate.access"}, "groups": []string{"engineering"},
+		}
+	}
+	tests := []struct {
+		name       string
+		token      func() string
+		wantStatus int
+		wantCode   string
+		reaches    bool
+	}{
+		{name: "valid", token: func() string { return signPipelineToken(t, privateKey, validClaims()) }, wantStatus: http.StatusNoContent, reaches: true},
+		{name: "malformed bearer", token: func() string { return "not-a-jwt" }, wantStatus: http.StatusUnauthorized, wantCode: "invalid_bearer_token"},
+		{name: "expired", token: func() string {
+			claims := validClaims()
+			claims["exp"] = now.Add(-time.Minute).Unix()
+			return signPipelineToken(t, privateKey, claims)
+		}, wantStatus: http.StatusUnauthorized, wantCode: "token_expired"},
+		{name: "wrong issuer", token: func() string {
+			claims := validClaims()
+			claims["iss"] = "https://attacker.example"
+			return signPipelineToken(t, privateKey, claims)
+		}, wantStatus: http.StatusUnauthorized, wantCode: "invalid_issuer"},
+		{name: "wrong audience", token: func() string {
+			claims := validClaims()
+			claims["aud"] = "api://another-service"
+			return signPipelineToken(t, privateKey, claims)
+		}, wantStatus: http.StatusUnauthorized, wantCode: "invalid_audience"},
+		{name: "missing scope", token: func() string {
+			claims := validClaims()
+			claims["scp"] = []string{"openid"}
+			return signPipelineToken(t, privateKey, claims)
+		}, wantStatus: http.StatusForbidden, wantCode: "missing_scope"},
+		{name: "disallowed group", token: func() string {
+			claims := validClaims()
+			claims["groups"] = []string{"finance"}
+			return signPipelineToken(t, privateKey, claims)
+		}, wantStatus: http.StatusForbidden, wantCode: "group_not_allowed"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			before := upstreamRequests.Load()
+			request := httptest.NewRequest(http.MethodGet, "http://gate.test/private", nil)
+			request.Header.Set("Authorization", "Bearer "+test.token())
+			request.AddCookie(&http.Cookie{Name: "oidcgate_session", Value: "must-not-be-used"})
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != test.wantStatus {
+				t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+			}
+			if test.wantCode != "" {
+				var body map[string]string
+				if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+					t.Fatal(err)
+				}
+				if body["error"] != test.wantCode {
+					t.Fatalf("error=%q body=%s", body["error"], response.Body.String())
+				}
+			}
+			gotReach := upstreamRequests.Load() == before+1
+			if gotReach != test.reaches {
+				t.Fatalf("upstream reached=%v, want %v", gotReach, test.reaches)
+			}
+		})
+	}
+
+	sensitiveToken := signPipelineToken(t, privateKey, validClaims())
+	request := httptest.NewRequest(http.MethodGet, "http://gate.test/private", nil)
+	request.Header.Set("Authorization", "Bearer "+sensitiveToken)
+	handler.ServeHTTP(httptest.NewRecorder(), request)
+	if strings.Contains(logs.String(), sensitiveToken) || strings.Contains(logs.String(), "Authorization") {
+		t.Fatal("audit logs contain bearer credential material")
+	}
+}
+
+func TestMissingBearerAndUnavailableProviderFailClosed(t *testing.T) {
+	handler := newTestHandler(t, "http://127.0.0.1:1", false)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://gate.test/private", nil))
+	if response.Code != http.StatusUnauthorized || !strings.Contains(response.Body.String(), "authentication_required") {
+		t.Fatalf("missing bearer response=%d %s", response.Code, response.Body.String())
+	}
+
+	request := httptest.NewRequest(http.MethodGet, "http://gate.test/private", nil)
+	request.Header.Set("Authorization", "Bearer header.payload.signature")
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "oidc_provider_unavailable") {
+		t.Fatalf("unavailable provider response=%d %s", response.Code, response.Body.String())
+	}
+}
+
+func rsaPublicJWK(key *rsa.PublicKey, kid string) map[string]string {
+	exponent := big.NewInt(int64(key.E)).Bytes()
+	return map[string]string{
+		"kty": "RSA", "kid": kid, "use": "sig", "alg": "RS256",
+		"n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()),
+		"e": base64.RawURLEncoding.EncodeToString(exponent),
+	}
+}
+
+func signPipelineToken(t *testing.T, key *rsa.PrivateKey, claims map[string]any) string {
+	t.Helper()
+	header, err := json.Marshal(map[string]string{"alg": "RS256", "kid": "pipeline-key", "typ": "at+jwt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsigned := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(payload)
+	digest := sha256.Sum256([]byte(unsigned))
+	signature, err := key.Sign(rand.Reader, digest[:], crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return unsigned + "." + base64.RawURLEncoding.EncodeToString(signature)
+}

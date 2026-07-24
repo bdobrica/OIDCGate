@@ -86,10 +86,7 @@ func TestDiscoveryControlsProductionReadiness(t *testing.T) {
 				})
 			}))
 			defer provider.Close()
-			cfg := config.Config{
-				Upstream: config.Upstream{URL: "http://127.0.0.1:1"},
-				OIDC:     config.OIDC{Issuer: provider.URL, DiscoveryTimeout: time.Second},
-			}
+			cfg := productionTestConfig("http://127.0.0.1:1", provider.URL)
 			h, err := New(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), provider.Client())
 			if err != nil {
 				t.Fatal(err)
@@ -116,7 +113,7 @@ func TestReadinessFailsWhenJWKSIsUnavailable(t *testing.T) {
 		})
 	}))
 	defer provider.Close()
-	cfg := config.Config{Upstream: config.Upstream{URL: "http://127.0.0.1:1"}, OIDC: config.OIDC{Issuer: provider.URL, DiscoveryTimeout: time.Second}}
+	cfg := productionTestConfig("http://127.0.0.1:1", provider.URL)
 	h, err := New(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), provider.Client())
 	if err != nil {
 		t.Fatal(err)
@@ -143,4 +140,22 @@ func newTestHandler(t *testing.T, upstream string, dev bool) http.Handler {
 		t.Fatal(err)
 	}
 	return h
+}
+
+func productionTestConfig(upstream, issuer string) config.Config {
+	return config.Config{
+		Upstream: config.Upstream{URL: upstream},
+		OIDC: config.OIDC{
+			Issuer:                   issuer,
+			Audience:                 "api://oidcgate",
+			DiscoveryTimeout:         time.Second,
+			AllowedSigningAlgorithms: []string{"RS256"},
+			ClockSkew:                30 * time.Second,
+			MaxTokenSize:             16 << 10,
+			MaxClaimsSize:            12 << 10,
+			MaxClaimValueSize:        4 << 10,
+			MaxListItems:             100,
+		},
+		Authorization: config.Authorization{RequiredScopes: []string{"oidcgate.access"}, GroupClaim: "groups", GroupMatch: "any"},
+	}
 }

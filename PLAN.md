@@ -1321,6 +1321,11 @@ Exit criteria:
 
 ## Milestone 1: Core authenticated reverse proxy
 
+Current status: bearer authentication and global scope/group authorization are
+enforced in the production request pipeline. Trusted identity-header injection,
+baseline metrics, and the remaining hardened proxy behavior are subsequent
+increments.
+
 Deliverables:
 
 - Configuration loading and strict validation.
@@ -1478,7 +1483,7 @@ Candidate deliverables:
 - [x] Validate required scopes.
 - [x] Extract groups.
 - [x] Normalize principal.
-- [ ] Add authorization middleware.
+- [x] Add authorization middleware.
 - [x] Add structured authentication errors.
 - [x] Add validator unit tests; request-pipeline integration tests remain in Step 6.
 
