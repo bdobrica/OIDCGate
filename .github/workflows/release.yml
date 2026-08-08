@@ -17,9 +17,9 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: {ref: "${{ inputs.tag }}", fetch-depth: 0}
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with: {go-version-file: .go-version, cache: true}
       - name: Verify release tag
         env: {RELEASE_TAG: "${{ inputs.tag }}"}
@@ -41,8 +41,8 @@ jobs:
           done
           cp oidcgate.cdx.json dist/
           helm package charts/oidcgate --destination dist
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: "${{ github.actor }}"
@@ -65,7 +65,7 @@ jobs:
           cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
           cosign sign-blob --yes --bundle dist/oidcgate.cdx.json.sigstore.json dist/oidcgate.cdx.json
           cosign sign --yes "$RELEASE_IMAGE:$RELEASE_TAG"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: {name: release-artifacts, path: dist/}
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with: {tag_name: "${{ inputs.tag }}", files: "dist/*", generate_release_notes: true}
