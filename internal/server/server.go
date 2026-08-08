@@ -16,6 +16,7 @@ import (
 	"github.com/bdobr/oidcgate/internal/apierror"
 	"github.com/bdobr/oidcgate/internal/authn"
 	"github.com/bdobr/oidcgate/internal/authz"
+	"github.com/bdobr/oidcgate/internal/browserflow"
 	"github.com/bdobr/oidcgate/internal/config"
 	"github.com/bdobr/oidcgate/internal/discovery"
 	"github.com/bdobr/oidcgate/internal/jwks"
@@ -51,6 +52,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 	discoveryReason := ""
 	var keyCache *jwks.Cache
 	var validator *authn.TokenValidator
+	var browserLogin *browserflow.Manager
 	if !cfg.Development.AllowUnauthenticated {
 		timeout := cfg.OIDC.DiscoveryTimeout
 		if timeout <= 0 {
@@ -105,6 +107,24 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 			if err != nil {
 				return nil, fmt.Errorf("initialize access-token validator: %w", err)
 			}
+			if cfg.OIDC.BrowserClientID != "" {
+				transactionKey := ""
+				if len(cfg.Session.Keys) > 0 {
+					transactionKey = cfg.Session.Keys[0]
+				}
+				callbackURL, callbackErr := url.JoinPath(cfg.Server.ExternalURL, "/_oidcgate/callback")
+				if callbackErr != nil {
+					return nil, fmt.Errorf("construct browser callback URL: %w", callbackErr)
+				}
+				browserLogin, err = browserflow.New(browserflow.Options{
+					AuthorizationEndpoint: metadata.AuthorizationEndpoint, ClientID: cfg.OIDC.BrowserClientID,
+					RedirectURI: callbackURL, Scopes: cfg.OIDC.BrowserScopes, CookieName: cfg.Session.CookieName,
+					Key: transactionKey, Lifetime: cfg.Session.LoginTransactionLifetime, MaxPending: cfg.Session.MaxLoginTransactions,
+				})
+				if err != nil {
+					return nil, fmt.Errorf("initialize browser login: %w", err)
+				}
+			}
 		} else if ctx.Err() != nil {
 			return nil, fmt.Errorf("OIDC discovery canceled: %w", ctx.Err())
 		} else {
@@ -140,6 +160,20 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 		jsonResponse(w, http.StatusOK, publicMetadata)
 	})
 	mux.Handle("GET /_oidcgate/metrics", metrics.Handler())
+	mux.HandleFunc("GET /_oidcgate/login", func(w http.ResponseWriter, r *http.Request) {
+		if browserLogin == nil {
+			apierror.WriteJSON(w, http.StatusServiceUnavailable, apierror.Error{Code: apierror.CodeOIDCProviderUnavailable, Message: "Browser login is unavailable."})
+			return
+		}
+		_, cookie, location, beginErr := browserLogin.Begin(r.URL.Query().Get("return_to"), http.MethodGet)
+		if beginErr != nil {
+			apierror.WriteJSON(w, http.StatusBadRequest, apierror.Error{Code: apierror.CodeLoginTransactionInvalid, Message: "The post-login return path is invalid."})
+			return
+		}
+		http.SetCookie(w, cookie)
+		telemetry.Audit(logger, slog.LevelInfo, "browser_login", "initiated")
+		http.Redirect(w, r, location, http.StatusFound)
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		protected.ServeHTTP(w, r)
 	})

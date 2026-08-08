@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -152,6 +154,48 @@ func TestReadinessFailsWhenJWKSIsUnavailable(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://gate.test/_oidcgate/health/ready", nil))
 	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "jwks_unavailable") {
 		t.Fatalf("response = %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestBrowserLoginInitiation(t *testing.T) {
+	var provider *httptest.Server
+	provider = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/keys" {
+			writeTestJWKS(t, w, "test-key")
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": provider.URL, "authorization_endpoint": provider.URL + "/authorize", "token_endpoint": provider.URL + "/token", "jwks_uri": provider.URL + "/keys"})
+	}))
+	defer provider.Close()
+	cfg := productionTestConfig("http://127.0.0.1:1", provider.URL)
+	cfg.Server.ExternalURL = "https://tool.example"
+	cfg.OIDC.BrowserClientID = "browser-client"
+	cfg.OIDC.BrowserScopes = []string{"openid", "profile"}
+	cfg.Session = config.Session{Keys: []string{base64.StdEncoding.EncodeToString(make([]byte, 32))}, CookieName: "__Host-oidcgate", LoginTransactionLifetime: 5 * time.Minute, MaxLoginTransactions: 100}
+	h, err := New(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), provider.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://tool.example/_oidcgate/login?return_to=%2Freports%3Fpage%3D2", nil))
+	if w.Code != http.StatusFound {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	location, err := url.Parse(w.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if location.Scheme != "https" || location.Host != strings.TrimPrefix(provider.URL, "https://") || location.Query().Get("state") == "" || location.Query().Get("nonce") == "" || location.Query().Get("code_challenge_method") != "S256" {
+		t.Fatalf("unsafe redirect=%s", location)
+	}
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HttpOnly || cookies[0].Domain != "" {
+		t.Fatalf("cookies=%+v", cookies)
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://tool.example/_oidcgate/login?return_to=https%3A%2F%2Fevil.test", nil))
+	if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" || len(w.Result().Cookies()) != 0 {
+		t.Fatalf("unsafe return response=%d headers=%v", w.Code, w.Header())
 	}
 }
 

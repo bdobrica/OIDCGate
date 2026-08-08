@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -20,6 +21,7 @@ type Config struct {
 	Authorization Authorization `yaml:"authorization"`
 	Headers       Headers       `yaml:"headers"`
 	Development   Development   `yaml:"development"`
+	Session       Session       `yaml:"session"`
 }
 
 type Server struct {
@@ -39,6 +41,9 @@ type OIDC struct {
 	DiscoveryTimeout         time.Duration `yaml:"discovery_timeout"`
 	DeviceClientID           string        `yaml:"device_client_id"`
 	DeviceScopes             []string      `yaml:"device_scopes"`
+	BrowserClientID          string        `yaml:"browser_client_id"`
+	BrowserClientSecret      string        `yaml:"browser_client_secret"`
+	BrowserScopes            []string      `yaml:"scopes"`
 	ServiceID                string        `yaml:"service_id"`
 	AllowedSigningAlgorithms []string      `yaml:"allowed_signing_algorithms"`
 	ClockSkew                time.Duration `yaml:"clock_skew"`
@@ -48,6 +53,14 @@ type OIDC struct {
 	MaxClaimsSize            int           `yaml:"max_claims_size"`
 	MaxClaimValueSize        int           `yaml:"max_claim_value_size"`
 	MaxListItems             int           `yaml:"max_list_items"`
+}
+
+type Session struct {
+	Keys                     []string      `yaml:"keys"`
+	CookieName               string        `yaml:"cookie_name"`
+	Lifetime                 time.Duration `yaml:"lifetime"`
+	LoginTransactionLifetime time.Duration `yaml:"login_transaction_lifetime"`
+	MaxLoginTransactions     int           `yaml:"max_login_transactions"`
 }
 
 type Authorization struct {
@@ -101,6 +114,7 @@ func defaults() Config {
 		},
 		Authorization: Authorization{GroupClaim: "groups", GroupMatch: "any"},
 		Headers:       Headers{Subject: "X-OIDCGate-Subject", User: "X-OIDCGate-User", Email: "X-OIDCGate-Email", Groups: "X-OIDCGate-Groups", AuthMethod: "X-OIDCGate-Auth-Method"},
+		Session:       Session{CookieName: "__Host-oidcgate", Lifetime: 8 * time.Hour, LoginTransactionLifetime: 5 * time.Minute, MaxLoginTransactions: 10000},
 	}
 }
 
@@ -159,6 +173,31 @@ func (c Config) Validate() error {
 			problems = append(problems, errors.New("oidc.max_claims_size must not exceed oidc.max_token_size"))
 		}
 	}
+	if c.OIDC.BrowserClientID != "" {
+		if len(c.OIDC.BrowserScopes) == 0 || !contains(c.OIDC.BrowserScopes, "openid") {
+			problems = append(problems, errors.New("oidc.scopes must contain openid when browser_client_id is configured"))
+		}
+		if len(c.Session.Keys) == 0 {
+			problems = append(problems, errors.New("session.keys must contain a base64-encoded 32-byte key when browser_client_id is configured"))
+		} else if key, err := base64.StdEncoding.DecodeString(c.Session.Keys[0]); err != nil || len(key) != 32 {
+			problems = append(problems, errors.New("session.keys[0] must be a base64-encoded 32-byte key"))
+		}
+		if external, err := url.Parse(c.Server.ExternalURL); err != nil || external.Scheme != "https" {
+			problems = append(problems, errors.New("server.external_url must use HTTPS when browser login is configured"))
+		}
+	}
+	if c.Session.LoginTransactionLifetime <= 0 || c.Session.LoginTransactionLifetime > 15*time.Minute {
+		problems = append(problems, errors.New("session.login_transaction_lifetime must be between zero and 15 minutes"))
+	}
+	if c.Session.Lifetime <= 0 {
+		problems = append(problems, errors.New("session.lifetime must be positive"))
+	}
+	if c.Session.MaxLoginTransactions <= 0 {
+		problems = append(problems, errors.New("session.max_login_transactions must be positive"))
+	}
+	if c.Session.CookieName == "" || !strings.HasPrefix(c.Session.CookieName, "__Host-") {
+		problems = append(problems, errors.New("session.cookie_name must use the __Host- prefix"))
+	}
 	if c.Authorization.GroupMatch != "" && c.Authorization.GroupMatch != "any" && c.Authorization.GroupMatch != "all" {
 		problems = append(problems, errors.New("authorization.group_match must be any or all"))
 	}
@@ -197,6 +236,15 @@ func (c Config) Validate() error {
 		return fmt.Errorf("invalid configuration: %w", errors.Join(problems...))
 	}
 	return nil
+}
+
+func contains(values []string, wanted string) bool {
+	for _, value := range values {
+		if value == wanted {
+			return true
+		}
+	}
+	return false
 }
 
 func validHTTPHeaderName(name string) bool {

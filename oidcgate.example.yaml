@@ -26,7 +26,18 @@ oidc:
   max_list_items: 100
   device_client_id: replace-me
   device_scopes: [openid, profile, email, oidcgate.access]
+  # browser_client_id: replace-browser-client
+  # browser_client_secret: ${OIDCGATE_BROWSER_CLIENT_SECRET}
+  # scopes: [openid, profile, email, groups]
   service_id: local-echo
+
+# Required when browser_client_id is configured.
+session:
+  cookie_name: __Host-oidcgate
+  lifetime: 8h
+  login_transaction_lifetime: 5m
+  max_login_transactions: 10000
+  # keys: [${OIDCGATE_SESSION_KEY_CURRENT}]
 
 authorization:
   required_scopes: [oidcgate.access]

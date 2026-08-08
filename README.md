@@ -432,6 +432,8 @@ oidc:
 session:
   lifetime: 8h
   cookie_name: __Host-oidcgate
+  login_transaction_lifetime: 5m
+  max_login_transactions: 10000
   keys:
     - ${OIDCGATE_SESSION_KEY_CURRENT}
     - ${OIDCGATE_SESSION_KEY_PREVIOUS}
@@ -691,6 +693,8 @@ provider error strings. Audit logs use a one-way truncated subject hash for
 correlation and pass through centralized field and credential redaction.
 
 OIDCGate must never log authorization headers, cookies, tokens, authorization codes, device codes, PKCE verifiers, or encryption keys.
+
+Browser login initiation is available at `/_oidcgate/login?return_to=/relative/path` when a browser client and session key are configured. OIDCGate accepts only relative return paths, creates a five-minute encrypted transaction cookie, and redirects with fresh `state`, `nonce`, and PKCE S256 values. The callback exchange and durable browser session are implemented in the following execution steps.
 
 ## Development
 

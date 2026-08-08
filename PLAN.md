@@ -1503,16 +1503,16 @@ Candidate deliverables:
 
 ### P0: Browser flow
 
-- [ ] Implement login transaction type.
-- [ ] Generate state, nonce, verifier, and challenge.
-- [ ] Build authorization redirect.
+- [x] Implement login transaction type.
+- [x] Generate state, nonce, verifier, and challenge.
+- [x] Build authorization redirect.
 - [ ] Implement callback.
 - [ ] Exchange authorization code.
 - [ ] Validate ID token for the client authentication result.
 - [ ] Validate/retain the access token as required.
 - [ ] Implement session encryption.
 - [ ] Add secure cookie handling.
-- [ ] Implement redirect-path validator.
+- [x] Implement redirect-path validator.
 - [ ] Add logout.
 - [ ] Add HTML versus JSON unauthenticated response selection.
 - [ ] Test replay, tampering, expiry, and open redirects.

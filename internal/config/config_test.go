@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadStrictAndDefaults(t *testing.T) {
@@ -96,6 +97,30 @@ func TestLoadRejectsUnknownField(t *testing.T) {
 	_, err := Load(path)
 	if err == nil || !strings.Contains(err.Error(), "field unknown not found") {
 		t.Fatalf("expected unknown-field error, got %v", err)
+	}
+}
+
+func TestLoadBrowserLoginDefaultsAndValidation(t *testing.T) {
+	key := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	valid := "server:\n  external_url: https://tool.example.test\nupstream:\n  url: http://127.0.0.1:8080\noidc:\n  issuer: https://issuer.example\n  audience: api://oidcgate\n  device_client_id: device\n  device_scopes: [openid]\n  service_id: service\n  browser_client_id: browser\n  scopes: [openid, profile]\nsession:\n  keys: [" + key + "]\ndevelopment:\n  allow_unauthenticated: true\n"
+	cfg, err := Load(writeConfig(t, valid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Session.CookieName != "__Host-oidcgate" || cfg.Session.Lifetime != 8*time.Hour || cfg.Session.LoginTransactionLifetime != 5*time.Minute || cfg.Session.MaxLoginTransactions != 10000 {
+		t.Fatalf("browser defaults=%+v", cfg.Session)
+	}
+	for _, test := range []struct{ name, old, replacement, want string }{
+		{"insecure external URL", "https://tool.example.test", "http://tool.example.test", "must use HTTPS"},
+		{"missing openid", "[openid, profile]", "[profile]", "must contain openid"},
+		{"bad key", key, "short", "32-byte key"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := Load(writeConfig(t, strings.Replace(valid, test.old, test.replacement, 1)))
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("expected %q, got %v", test.want, err)
+			}
+		})
 	}
 }
 
