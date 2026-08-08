@@ -192,7 +192,7 @@ func (m *Manager) seal(tx Transaction) (string, error) {
 
 func (m *Manager) open(value string) (Transaction, error) {
 	sealed, err := base64.RawURLEncoding.DecodeString(value)
-	if err != nil || len(sealed) <= m.aead.NonceSize() {
+	if err != nil || base64.RawURLEncoding.EncodeToString(sealed) != value || len(sealed) <= m.aead.NonceSize() {
 		return Transaction{}, ErrInvalidTransaction
 	}
 	nonce := sealed[:m.aead.NonceSize()]

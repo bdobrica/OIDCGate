@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -13,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bdobr/oidcgate/internal/browserflow"
 	"github.com/bdobr/oidcgate/internal/config"
 	"github.com/bdobr/oidcgate/pkg/protocol"
 )
@@ -196,6 +199,68 @@ func TestBrowserLoginInitiation(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://tool.example/_oidcgate/login?return_to=https%3A%2F%2Fevil.test", nil))
 	if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" || len(w.Result().Cookies()) != 0 {
 		t.Fatalf("unsafe return response=%d headers=%v", w.Code, w.Header())
+	}
+}
+
+func TestBrowserCallbackExchangeIntegration(t *testing.T) {
+	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var expectedNonce, expectedChallenge string
+	var provider *httptest.Server
+	provider = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/keys":
+			_ = json.NewEncoder(w).Encode(map[string]any{"keys": []any{rsaPublicJWK(&privateKey.PublicKey, "pipeline-key")}})
+		case "/token":
+			if user, secret, ok := r.BasicAuth(); !ok || user != "browser-client" || secret != "browser-secret" {
+				t.Error("token endpoint client authentication is invalid")
+			}
+			_ = r.ParseForm()
+			if browserflow.PKCEChallenge(r.Form.Get("code_verifier")) != expectedChallenge {
+				t.Error("token exchange did not use the reserved PKCE verifier")
+			}
+			claims := map[string]any{"iss": provider.URL, "aud": "browser-client", "sub": "browser-user", "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Add(-time.Minute).Unix(), "nonce": expectedNonce, "groups": []string{"engineering"}, "preferred_username": "ada"}
+			idToken := signPipelineToken(t, privateKey, claims)
+			_ = json.NewEncoder(w).Encode(map[string]string{"id_token": idToken, "access_token": "opaque-access-token", "token_type": "Bearer", "scope": "openid oidcgate.access"})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]string{"issuer": provider.URL, "authorization_endpoint": provider.URL + "/authorize", "token_endpoint": provider.URL + "/token", "jwks_uri": provider.URL + "/keys"})
+		}
+	}))
+	defer provider.Close()
+	cfg := productionTestConfig("http://127.0.0.1:1", provider.URL)
+	cfg.Server.ExternalURL = "https://tool.example"
+	cfg.OIDC.BrowserClientID = "browser-client"
+	cfg.OIDC.BrowserClientSecret = "browser-secret"
+	cfg.OIDC.BrowserScopes = []string{"openid", "oidcgate.access"}
+	cfg.Authorization.AllowedGroups = []string{"engineering"}
+	cfg.Session = config.Session{Keys: []string{base64.StdEncoding.EncodeToString(make([]byte, 32))}, CookieName: "__Host-oidcgate", LoginTransactionLifetime: 5 * time.Minute, MaxLoginTransactions: 100}
+	h, err := New(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), provider.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := httptest.NewRecorder()
+	h.ServeHTTP(login, httptest.NewRequest(http.MethodGet, "https://tool.example/_oidcgate/login?return_to=%2Freports%3Fpage%3D2", nil))
+	authorizationURL, _ := url.Parse(login.Header().Get("Location"))
+	expectedNonce = authorizationURL.Query().Get("nonce")
+	expectedChallenge = authorizationURL.Query().Get("code_challenge")
+	loginCookie := login.Result().Cookies()[0]
+	callbackRequest := httptest.NewRequest(http.MethodGet, "https://tool.example/_oidcgate/callback?code=code-1&state="+url.QueryEscape(authorizationURL.Query().Get("state")), nil)
+	callbackRequest.AddCookie(loginCookie)
+	callback := httptest.NewRecorder()
+	h.ServeHTTP(callback, callbackRequest)
+	if callback.Code != http.StatusSeeOther || callback.Header().Get("Location") != "/reports?page=2" {
+		t.Fatalf("callback=%d location=%q body=%s", callback.Code, callback.Header().Get("Location"), callback.Body.String())
+	}
+	cleared := callback.Result().Cookies()
+	if len(cleared) != 1 || cleared[0].MaxAge != -1 || cleared[0].Name != "__Host-oidcgate-login" {
+		t.Fatalf("clearing cookies=%+v", cleared)
+	}
+	replay := httptest.NewRecorder()
+	h.ServeHTTP(replay, callbackRequest)
+	if replay.Code != http.StatusBadRequest || !strings.Contains(replay.Body.String(), "login_transaction_invalid") {
+		t.Fatalf("replay=%d %s", replay.Code, replay.Body.String())
 	}
 }
 

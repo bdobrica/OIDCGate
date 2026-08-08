@@ -1506,16 +1506,16 @@ Candidate deliverables:
 - [x] Implement login transaction type.
 - [x] Generate state, nonce, verifier, and challenge.
 - [x] Build authorization redirect.
-- [ ] Implement callback.
-- [ ] Exchange authorization code.
-- [ ] Validate ID token for the client authentication result.
-- [ ] Validate/retain the access token as required.
+- [x] Implement callback.
+- [x] Exchange authorization code.
+- [x] Validate ID token for the client authentication result.
+- [x] Validate/retain the access token as required.
 - [ ] Implement session encryption.
 - [ ] Add secure cookie handling.
 - [x] Implement redirect-path validator.
 - [ ] Add logout.
 - [ ] Add HTML versus JSON unauthenticated response selection.
-- [ ] Test replay, tampering, expiry, and open redirects.
+- [x] Test replay, tampering, expiry, and open redirects.
 
 ### P0: CLI flow
 

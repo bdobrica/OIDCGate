@@ -53,6 +53,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 	var keyCache *jwks.Cache
 	var validator *authn.TokenValidator
 	var browserLogin *browserflow.Manager
+	var browserExchange *browserflow.Exchanger
+	var browserIDTokens *authn.IDTokenValidator
 	if !cfg.Development.AllowUnauthenticated {
 		timeout := cfg.OIDC.DiscoveryTimeout
 		if timeout <= 0 {
@@ -124,6 +126,16 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 				if err != nil {
 					return nil, fmt.Errorf("initialize browser login: %w", err)
 				}
+				browserExchange = &browserflow.Exchanger{Manager: browserLogin, Client: providerClient, TokenEndpoint: metadata.TokenEndpoint, ClientID: cfg.OIDC.BrowserClientID, ClientSecret: cfg.OIDC.BrowserClientSecret, RedirectURI: callbackURL, RequestedScopes: cfg.OIDC.BrowserScopes}
+				browserIDTokens, err = authn.NewIDTokenValidator(keyCache, authn.IDTokenOptions{
+					Issuer: cfg.OIDC.Issuer, ClientID: cfg.OIDC.BrowserClientID,
+					AllowedSigningAlgorithms: cfg.OIDC.AllowedSigningAlgorithms, ClockSkew: cfg.OIDC.ClockSkew,
+					GroupClaim: cfg.Authorization.GroupClaim, MaxTokenSize: cfg.OIDC.MaxTokenSize,
+					MaxClaimsSize: cfg.OIDC.MaxClaimsSize, MaxClaimValueSize: cfg.OIDC.MaxClaimValueSize, MaxListItems: cfg.OIDC.MaxListItems,
+				})
+				if err != nil {
+					return nil, fmt.Errorf("initialize browser ID-token validator: %w", err)
+				}
 			}
 		} else if ctx.Err() != nil {
 			return nil, fmt.Errorf("OIDC discovery canceled: %w", ctx.Err())
@@ -173,6 +185,40 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 		http.SetCookie(w, cookie)
 		telemetry.Audit(logger, slog.LevelInfo, "browser_login", "initiated")
 		http.Redirect(w, r, location, http.StatusFound)
+	})
+	mux.HandleFunc("GET /_oidcgate/callback", func(w http.ResponseWriter, r *http.Request) {
+		if browserExchange == nil || browserIDTokens == nil {
+			apierror.WriteJSON(w, http.StatusServiceUnavailable, apierror.Error{Code: apierror.CodeOIDCProviderUnavailable, Message: "Browser login is unavailable."})
+			return
+		}
+		http.SetCookie(w, browserflow.ClearLoginCookie(cfg.Session.CookieName))
+		cookie, cookieErr := r.Cookie(cfg.Session.CookieName + "-login")
+		if cookieErr != nil {
+			writeCallbackError(w, browserflow.ErrInvalidTransaction)
+			return
+		}
+		exchangeCtx, cancel := context.WithTimeout(r.Context(), cfg.OIDC.DiscoveryTimeout)
+		tx, tokens, exchangeErr := browserExchange.Complete(exchangeCtx, cookie.Value, r.URL.Query().Get("state"), r.URL.Query().Get("code"), r.URL.Query().Get("error"))
+		cancel()
+		if exchangeErr != nil {
+			writeCallbackError(w, exchangeErr)
+			telemetry.Audit(logger, slog.LevelWarn, "browser_login", "denied", slog.String("error_code", callbackErrorCode(exchangeErr)))
+			return
+		}
+		principal, validationErr := browserIDTokens.Validate(r.Context(), tokens.IDToken, tx.Nonce, tokens.Scopes)
+		if validationErr != nil {
+			writeCallbackError(w, validationErr)
+			telemetry.Audit(logger, slog.LevelWarn, "browser_login", "denied", slog.String("error_code", "invalid_id_token"))
+			return
+		}
+		policy := authz.Policy{RequiredScopes: cfg.Authorization.RequiredScopes, AllowedGroups: cfg.Authorization.AllowedGroups, GroupMatch: authz.GroupMatch(cfg.Authorization.GroupMatch)}
+		if denied := policy.Authorize(principal); denied != nil {
+			apierror.WriteJSON(w, http.StatusForbidden, *denied)
+			telemetry.Audit(logger, slog.LevelWarn, "browser_login", "denied", slog.String("error_code", string(denied.Code)), slog.String("principal_subject_hash", telemetry.SubjectHash(principal.Subject)))
+			return
+		}
+		telemetry.Audit(logger, slog.LevelInfo, "browser_login", "validated", slog.String("principal_subject_hash", telemetry.SubjectHash(principal.Subject)))
+		http.Redirect(w, r, tx.ReturnPath, http.StatusSeeOther)
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		protected.ServeHTTP(w, r)
@@ -250,6 +296,35 @@ func writeAuthenticationError(w http.ResponseWriter, publicErr apierror.Error) {
 	}
 	w.Header().Set("WWW-Authenticate", challenge)
 	apierror.WriteJSON(w, http.StatusUnauthorized, publicErr)
+}
+
+func writeCallbackError(w http.ResponseWriter, err error) {
+	public := apierror.Error{Code: apierror.CodeLoginTransactionInvalid, Message: "The browser login callback is invalid or has already been used."}
+	status := http.StatusBadRequest
+	var validationErr *authn.ValidationError
+	if errors.Is(err, browserflow.ErrExpiredTransaction) {
+		public = apierror.Error{Code: apierror.CodeLoginTransactionExpired, Message: "The browser login transaction has expired."}
+	}
+	if errors.Is(err, browserflow.ErrProviderResponse) {
+		status = http.StatusBadGateway
+		public = apierror.Error{Code: apierror.CodeOIDCProviderUnavailable, Message: "The identity provider did not complete browser login."}
+	}
+	if errors.As(err, &validationErr) && validationErr.Code == apierror.CodeOIDCProviderUnavailable {
+		status = http.StatusServiceUnavailable
+		public = apierror.Error{Code: apierror.CodeOIDCProviderUnavailable, Message: "The identity provider is temporarily unavailable."}
+	}
+	apierror.WriteJSON(w, status, public)
+}
+
+func callbackErrorCode(err error) string {
+	switch {
+	case errors.Is(err, browserflow.ErrExpiredTransaction):
+		return string(apierror.CodeLoginTransactionExpired)
+	case errors.Is(err, browserflow.ErrProviderResponse):
+		return string(apierror.CodeOIDCProviderUnavailable)
+	default:
+		return string(apierror.CodeLoginTransactionInvalid)
+	}
 }
 
 func authenticationMessage(code apierror.Code) string {

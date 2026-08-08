@@ -694,7 +694,7 @@ correlation and pass through centralized field and credential redaction.
 
 OIDCGate must never log authorization headers, cookies, tokens, authorization codes, device codes, PKCE verifiers, or encryption keys.
 
-Browser login initiation is available at `/_oidcgate/login?return_to=/relative/path` when a browser client and session key are configured. OIDCGate accepts only relative return paths, creates a five-minute encrypted transaction cookie, and redirects with fresh `state`, `nonce`, and PKCE S256 values. The callback exchange and durable browser session are implemented in the following execution steps.
+Browser login initiation is available at `/_oidcgate/login?return_to=/relative/path` when a browser client and session key are configured. OIDCGate accepts only relative return paths, creates a five-minute encrypted transaction cookie, and redirects with fresh `state`, `nonce`, and PKCE S256 values. `/_oidcgate/callback` consumes that transaction once, exchanges the code using PKCE and the configured client authentication, validates the signed ID token and nonce, applies the authorization policy, and redirects only to the validated relative path. Encrypted durable browser sessions are added in the next execution step.
 
 ## Development
 
