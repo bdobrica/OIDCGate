@@ -22,14 +22,18 @@ import (
 var version = "dev"
 
 func main() {
-	if err := run(context.Background(), os.Args[1:], serviceprofile.DefaultClient(), os.Stdout); err != nil {
+	if err := runWithInput(context.Background(), os.Args[1:], serviceprofile.DefaultClient(), os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "oidcgate-cli:", err)
 		os.Exit(exitCode(err))
 	}
 }
 
 func run(ctx context.Context, args []string, client *http.Client, output io.Writer) error {
-	return runWithDependencies(ctx, args, client, output, deviceflow.RealClock{}, openBrowser)
+	return runWithInput(ctx, args, client, strings.NewReader(""), output)
+}
+
+func runWithInput(ctx context.Context, args []string, client *http.Client, input io.Reader, output io.Writer) error {
+	return runWithIODependencies(ctx, args, client, input, output, deviceflow.RealClock{}, openBrowser)
 }
 
 type browserOpener func(context.Context, string) error
@@ -43,6 +47,13 @@ func (e *exitError) Error() string { return e.err.Error() }
 func (e *exitError) Unwrap() error { return e.err }
 
 func runWithDependencies(ctx context.Context, args []string, client *http.Client, output io.Writer, clock deviceflow.Clock, browser browserOpener) error {
+	return runWithIODependencies(ctx, args, client, strings.NewReader(""), output, clock, browser)
+}
+
+func runWithIODependencies(ctx context.Context, args []string, client *http.Client, input io.Reader, output io.Writer, clock deviceflow.Clock, browser browserOpener) error {
+	if client == nil {
+		client = http.DefaultClient
+	}
 	if len(args) == 1 && args[0] == "version" {
 		_, err := fmt.Fprintln(output, version)
 		return err
@@ -58,10 +69,13 @@ func runWithDependencies(ctx context.Context, args []string, client *http.Client
 	}
 	command, options, serviceURL, ok := parseCommandArgs(args)
 	if !ok {
-		return &exitError{code: 2, err: errors.New("usage: oidcgate-cli <version|discover SERVICE_URL|login [--output text|json] [--open-browser] [--no-store] [--credential-file PATH] SERVICE_URL|status|logout|token [--output text|json] [--credential-file PATH] SERVICE_URL>")}
+		return &exitError{code: 2, err: errors.New("usage: oidcgate-cli <version|discover SERVICE_URL|login [--output text|json] [--open-browser] [--no-store] [--credential-file PATH] SERVICE_URL|status|logout|token [--output text|json] [--credential-file PATH] SERVICE_URL|request [--method METHOD] [--header NAME:VALUE] [--body] [--credential-file PATH] URL>")}
 	}
 	profile, err := serviceprofile.Discover(ctx, client, serviceURL)
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return &exitError{code: 1, err: errors.New("operation canceled")}
+		}
 		return &exitError{code: 6, err: fmt.Errorf("discover service profile: %w", err)}
 	}
 	store := credentialStore(options.credentialFile)
@@ -76,8 +90,39 @@ func runWithDependencies(ctx context.Context, args []string, client *http.Client
 		_, err = fmt.Fprintln(output, "Logged out.")
 		return err
 	}
+	if command == "request" {
+		manager := credentials.Manager{Store: store, HTTP: client, Now: clock.Now, ClientID: profile.Metadata.DeviceClientID}
+		token, _, tokenErr := manager.AccessToken(ctx, profile.CredentialKey)
+		if errors.Is(tokenErr, credentials.ErrRefreshUnavailable) {
+			provider, discoveryErr := discovery.Fetch(ctx, client, profile.Metadata.Issuer)
+			if discoveryErr != nil {
+				if errors.Is(discoveryErr, context.Canceled) || errors.Is(discoveryErr, context.DeadlineExceeded) {
+					return &exitError{code: 1, err: errors.New("operation canceled")}
+				}
+				return &exitError{code: 6, err: fmt.Errorf("discover identity provider: %w", discoveryErr)}
+			}
+			manager.RefreshURL = provider.TokenEndpoint
+			token, _, tokenErr = manager.AccessToken(ctx, profile.CredentialKey)
+		}
+		if errors.Is(tokenErr, credentials.ErrNotFound) {
+			return &exitError{code: 3, err: errors.New("authentication required; run oidcgate-cli login")}
+		}
+		if errors.Is(tokenErr, credentials.ErrRefreshRejected) {
+			return &exitError{code: 3, err: errors.New("authentication expired; run oidcgate-cli login")}
+		}
+		if errors.Is(tokenErr, credentials.ErrRefreshUnavailable) {
+			return &exitError{code: 6, err: tokenErr}
+		}
+		if tokenErr != nil {
+			return storageError("load credential", tokenErr)
+		}
+		return executeRequest(ctx, client, input, output, serviceURL, token, options)
+	}
 	provider, err := discovery.Fetch(ctx, client, profile.Metadata.Issuer)
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return &exitError{code: 1, err: errors.New("operation canceled")}
+		}
 		return &exitError{code: 6, err: fmt.Errorf("discover identity provider: %w", err)}
 	}
 	if command == "token" {
@@ -159,11 +204,14 @@ type loginOptions struct {
 	openBrowser    bool
 	noStore        bool
 	credentialFile string
+	method         string
+	headers        []string
+	body           bool
 }
 
 func parseCommandArgs(args []string) (string, loginOptions, string, bool) {
 	options := loginOptions{output: "text"}
-	if len(args) < 2 || (args[0] != "login" && args[0] != "status" && args[0] != "logout" && args[0] != "token") {
+	if len(args) < 2 || (args[0] != "login" && args[0] != "status" && args[0] != "logout" && args[0] != "token" && args[0] != "request") {
 		return "", options, "", false
 	}
 	command := args[0]
@@ -187,7 +235,7 @@ func parseCommandArgs(args []string) (string, loginOptions, string, bool) {
 			}
 			options.credentialFile = args[index]
 		case "--output":
-			if command == "logout" {
+			if command == "logout" || command == "request" {
 				return "", options, "", false
 			}
 			index++
@@ -195,6 +243,29 @@ func parseCommandArgs(args []string) (string, loginOptions, string, bool) {
 				return "", options, "", false
 			}
 			options.output = args[index]
+		case "--method":
+			if command != "request" {
+				return "", options, "", false
+			}
+			index++
+			if index >= len(args) || args[index] == "" {
+				return "", options, "", false
+			}
+			options.method = strings.ToUpper(args[index])
+		case "--header":
+			if command != "request" {
+				return "", options, "", false
+			}
+			index++
+			if index >= len(args) || args[index] == "" {
+				return "", options, "", false
+			}
+			options.headers = append(options.headers, args[index])
+		case "--body":
+			if command != "request" {
+				return "", options, "", false
+			}
+			options.body = true
 		default:
 			if strings.HasPrefix(args[index], "-") || serviceURL != "" {
 				return "", options, "", false
@@ -203,6 +274,71 @@ func parseCommandArgs(args []string) (string, loginOptions, string, bool) {
 		}
 	}
 	return command, options, serviceURL, serviceURL != ""
+}
+
+func executeRequest(ctx context.Context, client *http.Client, input io.Reader, output io.Writer, target, token string, options loginOptions) error {
+	method := options.method
+	if method == "" {
+		method = http.MethodGet
+	}
+	var body io.Reader
+	if options.body || (method != http.MethodGet && method != http.MethodHead) {
+		body = input
+	}
+	request, err := http.NewRequestWithContext(ctx, method, target, body)
+	if err != nil {
+		return &exitError{code: 2, err: fmt.Errorf("create request: %w", err)}
+	}
+	if request.URL.Scheme != "https" || request.URL.Host == "" || request.URL.User != nil || request.URL.Fragment != "" {
+		return &exitError{code: 2, err: errors.New("request URL must be an absolute HTTPS URL without user information or fragment")}
+	}
+	for _, raw := range options.headers {
+		name, value, ok := strings.Cut(raw, ":")
+		name = strings.TrimSpace(name)
+		if !ok || name == "" || strings.EqualFold(name, "Authorization") {
+			return &exitError{code: 2, err: errors.New("request headers must use NAME:VALUE and must not set Authorization")}
+		}
+		request.Header.Add(name, strings.TrimSpace(value))
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+
+	requestClient := *client
+	originScheme, originHost := request.URL.Scheme, request.URL.Host
+	previousCheck := client.CheckRedirect
+	requestClient.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if !strings.EqualFold(next.URL.Scheme, originScheme) || !strings.EqualFold(next.URL.Host, originHost) {
+			return errors.New("authenticated request redirect must remain on the service origin")
+		}
+		if previousCheck != nil {
+			return previousCheck(next, via)
+		}
+		return nil
+	}
+	requestClient.Timeout = 0
+	response, err := requestClient.Do(request)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return &exitError{code: 1, err: errors.New("request canceled")}
+		}
+		return &exitError{code: 6, err: errors.New("service request failed")}
+	}
+	defer response.Body.Close()
+	if _, err := io.Copy(output, response.Body); err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+			return &exitError{code: 1, err: errors.New("request canceled")}
+		}
+		return &exitError{code: 8, err: errors.New("read service response failed")}
+	}
+	switch {
+	case response.StatusCode == http.StatusUnauthorized:
+		return &exitError{code: 3, err: errors.New("authentication rejected by OIDCGate")}
+	case response.StatusCode == http.StatusForbidden:
+		return &exitError{code: 7, err: errors.New("authorization denied by OIDCGate")}
+	case response.StatusCode >= http.StatusInternalServerError:
+		return &exitError{code: 8, err: fmt.Errorf("service request failed with HTTP status %d", response.StatusCode)}
+	default:
+		return nil
+	}
 }
 
 func credentialStore(path string) credentials.Store {

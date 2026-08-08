@@ -325,7 +325,7 @@ The exact command surface should be validated through an early CLI prototype.
 7. [x] It handles the standard pending and slow-down responses without aggressive polling.
 8. [x] After authentication, the CLI validates basic token metadata.
 9. [x] It stores the access token and optional refresh token in an operating-system credential store.
-10. Requests send the access token directly to OIDCGate in the `Authorization` header.
+10. [x] Requests send the access token directly to OIDCGate in the `Authorization` header.
 
 ### 5.2.3 How the CLI discovers configuration
 
@@ -1531,7 +1531,7 @@ Candidate deliverables:
 - [x] Add keyring storage.
 - [x] Add fallback storage policy.
 - [x] Implement login/status/logout/token.
-- [ ] Implement request.
+- [x] Implement request.
 - [x] Add JSON output.
 - [x] Define and test exit codes.
 - [x] Add refresh-token rotation support.

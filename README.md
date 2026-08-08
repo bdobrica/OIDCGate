@@ -571,7 +571,7 @@ oidcgate-cli login [--output text|json] [--open-browser] [--no-store] [--credent
 oidcgate-cli logout [--credential-file <path>] <service-url>
 oidcgate-cli status [--output text|json] [--credential-file <path>] <service-url>
 oidcgate-cli token [--output text|json] [--credential-file <path>] <service-url>
-oidcgate-cli request <url> # planned in the next increment
+oidcgate-cli request [--method <method>] [--header <name:value>] [--body] [--credential-file <path>] <url>
 ```
 
 Potential convenience command:
@@ -581,6 +581,24 @@ oidcgate exec <service-url> -- <command...>
 ```
 
 Tokens are never printed unless the user explicitly invokes a command such as `oidcgate token`.
+
+`request` discovers the profile for the target service, refreshes that profile's
+credential when necessary, and sends the provider-issued access token directly
+as a bearer token. It streams non-GET/HEAD request bodies from standard input
+(`--body` enables a body for GET or HEAD) and streams the response body to
+standard output. For example:
+
+```console
+printf '%s' '{"name":"report"}' | oidcgate-cli request \
+  --method POST --header 'Content-Type: application/json' \
+  https://tool.example.internal/api/reports
+```
+
+Caller-supplied `Authorization` headers and cross-origin authenticated redirects
+are rejected. HTTP `401`, `403`, and `5xx` responses map to the documented
+authentication, authorization, and upstream-failure exit codes; transport
+failures and cancellation are also stable. Response bodies are preserved, but
+credentials are never included in CLI diagnostics.
 
 ## Credential storage
 
@@ -678,7 +696,7 @@ OIDCGate must never log authorization headers, cookies, tokens, authorization co
 
 ### Bootstrap status
 
-The repository now contains the server foundation and the device-flow CLI credential lifecycle: strict configuration, health and metadata endpoints, structured request logging, an authenticated reverse proxy, service discovery, RFC 8628 login, native-keyring storage, explicit protected-file fallback, refresh rotation, and credential status/logout/token commands.
+The repository now contains the complete device-flow authenticated proxy vertical slice: strict configuration, health and metadata endpoints, structured request logging, an authenticated reverse proxy, service discovery, RFC 8628 login, native-keyring storage, explicit protected-file fallback, refresh rotation, credential lifecycle commands, and a streaming authenticated `request` command.
 
 Production requests now require a provider-issued bearer access token. OIDCGate
 performs strict header parsing and local JWT validation, normalizes a principal,
