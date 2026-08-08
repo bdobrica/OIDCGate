@@ -1,0 +1,47 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "oidcgate.fullname" . }}
+  labels:
+    {{- include "oidcgate.labels" . | nindent 4 }}
+data:
+  oidcgate.yaml: |
+    server:
+      listen_address: 0.0.0.0:4180
+      external_url: {{ .Values.oidcgateConfig.server.externalURL | quote }}
+      shutdown_timeout: 15s
+      read_header_timeout: 10s
+      idle_timeout: 2m
+      max_header_bytes: 1048576
+    upstream:
+      url: {{ printf "http://127.0.0.1:%v" .Values.application.port | quote }}
+      preserve_host: {{ .Values.oidcgateConfig.upstream.preserveHost }}
+      dial_timeout: 10s
+      response_header_timeout: 30s
+      idle_connection_timeout: 90s
+      flush_interval: 100ms
+      max_request_body_bytes: {{ .Values.oidcgateConfig.upstream.maxRequestBodyBytes }}
+    oidc:
+      issuer: {{ .Values.oidcgateConfig.oidc.issuer | quote }}
+      audience: {{ .Values.oidcgateConfig.oidc.audience | quote }}
+      browser_client_id: ${OIDCGATE_BROWSER_CLIENT_ID}
+      browser_client_secret: ${OIDCGATE_BROWSER_CLIENT_SECRET}
+      device_client_id: ${OIDCGATE_DEVICE_CLIENT_ID}
+      scopes: {{ .Values.oidcgateConfig.oidc.browserScopes | toJson }}
+      device_scopes: {{ .Values.oidcgateConfig.oidc.deviceScopes | toJson }}
+      allowed_signing_algorithms: {{ .Values.oidcgateConfig.oidc.allowedSigningAlgorithms | toJson }}
+      clock_skew: 30s
+      service_id: {{ .Values.oidcgateConfig.oidc.serviceID | quote }}
+    session:
+      cookie_name: __Host-oidcgate
+      lifetime: 8h
+      login_transaction_lifetime: 5m
+      max_login_transactions: 10000
+      keys: [${OIDCGATE_SESSION_KEY_CURRENT}]
+    authorization:
+      required_scopes: {{ .Values.oidcgateConfig.authorization.requiredScopes | toJson }}
+      allowed_groups: {{ .Values.oidcgateConfig.authorization.allowedGroups | toJson }}
+      group_claim: {{ .Values.oidcgateConfig.authorization.groupClaim | quote }}
+      group_match: {{ .Values.oidcgateConfig.authorization.groupMatch | quote }}
+    development:
+      allow_unauthenticated: {{ .Values.oidcgateConfig.development.allowUnauthenticated }}

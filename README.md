@@ -16,7 +16,27 @@ It is designed primarily for Kubernetes sidecar deployments and supports two fir
 The CLI flow is the project's main differentiator: a user can authenticate through Okta from a terminal, receive an Okta access token, and use that token directly against the protected service without borrowing a browser cookie or exchanging it for an OIDCGate-specific JWT.
 
 > [!IMPORTANT]
-> OIDCGate is currently in the planning and bootstrap phase. The interfaces and examples in this README describe the intended design and may change before the first release.
+> OIDCGate is under active pre-1.0 development. Core browser, CLI, proxy,
+> container, Kubernetes, and Helm workflows are implemented, but interfaces may
+> still change before the first release.
+
+## Deploy with Helm
+
+The versioned chart in [`charts/oidcgate`](charts/oidcgate) packages the secure
+sidecar baseline with strict values validation, safe rolling updates,
+NetworkPolicy, Prometheus integration, and externally managed secrets by
+default. Start with the [Kubernetes operations guide](docs/kubernetes.md), then
+configure the provider using the [Okta setup guide](docs/okta-setup.md).
+
+```sh
+helm lint charts/oidcgate -f production-values.yaml
+helm upgrade --install protected-tool charts/oidcgate \
+  --namespace protected-tool --create-namespace \
+  -f production-values.yaml --wait
+```
+
+Operational procedures and common failures are covered in
+[operations](docs/operations.md) and [troubleshooting](docs/troubleshooting.md).
 
 ## Why OIDCGate?
 

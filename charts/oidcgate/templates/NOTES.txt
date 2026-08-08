@@ -1,0 +1,3 @@
+OIDCGate is installed behind Service {{ include "oidcgate.fullname" . }}.
+Verify that the application binds only to 127.0.0.1:{{ .Values.application.port }} and provision Secret {{ include "oidcgate.secretName" . }}.
+Browser callback: {{ .Values.oidcgateConfig.server.externalURL }}/_oidcgate/callback

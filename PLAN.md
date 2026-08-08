@@ -1402,13 +1402,15 @@ Exit criteria:
 
 ## Milestone 4: Kubernetes packaging and operations
 
-Current status: container and example Kubernetes packaging are complete. The
+Current status: container, example Kubernetes packaging, and Helm packaging are complete. The
 multi-stage OCI build emits a static, version-stamped server in a minimal
 `scratch` image, runs as a numeric non-root user, supports a read-only root
 filesystem, includes a shell-free liveness check, and can reproducibly target
 Linux amd64 and arm64. The documented sidecar example exposes only OIDCGate,
 uses restricted container settings and probes, and constrains ingress with a
-NetworkPolicy. Helm packaging remains outstanding.
+NetworkPolicy. The versioned Helm chart adds strict values validation,
+configuration-triggered safe rollouts, metrics discovery, and tested install
+and upgrade behavior alongside operator, Okta, and troubleshooting guides.
 
 Deliverables:
 
@@ -1417,12 +1419,12 @@ Deliverables:
 - [x] Read-only root filesystem support.
 - [x] Kubernetes example manifests.
 - [x] NetworkPolicy example.
-- Helm chart.
-- Prometheus annotations or ServiceMonitor example.
+- [x] Helm chart.
+- [x] Prometheus annotations or ServiceMonitor example.
 - [x] Pod security context.
-- Graceful shutdown documentation.
-- Okta setup guide.
-- Troubleshooting guide.
+- [x] Graceful shutdown documentation.
+- [x] Okta setup guide.
+- [x] Troubleshooting guide.
 
 Exit criteria:
 
@@ -1561,10 +1563,10 @@ Candidate deliverables:
 - [x] Add Kubernetes sidecar example.
 - [x] Add Ingress example.
 - [x] Add NetworkPolicy.
-- [ ] Add Helm chart.
-- [ ] Add PodDisruptionBudget guidance where applicable.
-- [ ] Add resource requests and limits.
-- [ ] Add Prometheus integration example.
+- [x] Add Helm chart.
+- [x] Add PodDisruptionBudget guidance where applicable.
+- [x] Add resource requests and limits.
+- [x] Add Prometheus integration example.
 
 ### P1: Operations and hardening
 

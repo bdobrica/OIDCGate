@@ -1,0 +1,112 @@
+replicaCount: 2
+
+image:
+  repository: ghcr.io/bdobr/oidcgate
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+application:
+  image:
+    repository: example.invalid/protected-tool
+    tag: "1.0.0"
+    digest: ""
+    pullPolicy: IfNotPresent
+  args: []
+  port: 8080
+  resources:
+    requests: {cpu: 25m, memory: 32Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities: {drop: [ALL]}
+    readOnlyRootFilesystem: true
+
+oidcgateConfig:
+  server:
+    externalURL: https://tool.example.internal
+  upstream:
+    preserveHost: true
+    maxRequestBodyBytes: 0
+  oidc:
+    issuer: https://company.okta.com/oauth2/default
+    audience: api://oidcgate
+    serviceID: protected-tool
+    browserScopes: [openid, profile, email, groups]
+    deviceScopes: [openid, profile, email, offline_access, oidcgate.access]
+    allowedSigningAlgorithms: [RS256]
+  authorization:
+    requiredScopes: [oidcgate.access]
+    allowedGroups: [engineering]
+    groupClaim: groups
+    groupMatch: any
+  development:
+    allowUnauthenticated: false
+
+secret:
+  # Provision this Secret independently. It must contain browser-client-id,
+  # browser-client-secret, device-client-id, and session-key-current.
+  existingSecret: oidcgate
+  create: false
+  browserClientID: ""
+  browserClientSecret: ""
+  deviceClientID: ""
+  sessionKeys: []
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations: {}
+  host: tool.example.internal
+  path: /
+  pathType: Prefix
+  tls:
+    enabled: true
+    secretName: protected-tool-tls
+
+networkPolicy:
+  enabled: true
+  ingressNamespaceSelector:
+    matchLabels: {kubernetes.io/metadata.name: ingress-nginx}
+  ingressPodSelector:
+    matchLabels: {app.kubernetes.io/name: ingress-nginx}
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+metrics:
+  annotations:
+    enabled: true
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: 10s
+    additionalLabels: {}
+
+podAnnotations: {}
+podLabels: {}
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+terminationGracePeriodSeconds: 30
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile: {type: RuntimeDefault}
+oidcgateSecurityContext:
+  runAsUser: 65532
+  runAsGroup: 65532
+  allowPrivilegeEscalation: false
+  capabilities: {drop: [ALL]}
+  readOnlyRootFilesystem: true
+oidcgateResources:
+  requests: {cpu: 25m, memory: 32Mi}
+  limits: {cpu: 500m, memory: 256Mi}
+nodeSelector: {}
+tolerations: []
+affinity: {}

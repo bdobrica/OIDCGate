@@ -1,0 +1,78 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "oidcgate.fullname" . }}
+  labels:
+    {{- include "oidcgate.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels:
+      {{- include "oidcgate.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}{{ toYaml . | nindent 8 }}{{- end }}
+      labels:
+        {{- include "oidcgate.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}{{ toYaml . | nindent 8 }}{{- end }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext: {{ toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: application
+          image: {{ if .Values.application.image.digest }}{{ printf "%s@%s" .Values.application.image.repository .Values.application.image.digest }}{{ else }}{{ printf "%s:%s" .Values.application.image.repository .Values.application.image.tag }}{{ end }}
+          imagePullPolicy: {{ .Values.application.image.pullPolicy }}
+          {{- with .Values.application.args }}
+          args: {{ toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - {name: upstream, containerPort: {{ .Values.application.port }}, protocol: TCP}
+          resources: {{ toYaml .Values.application.resources | nindent 12 }}
+          securityContext: {{ toYaml .Values.application.securityContext | nindent 12 }}
+        - name: oidcgate
+          image: {{ if .Values.image.digest }}{{ printf "%s@%s" .Values.image.repository .Values.image.digest }}{{ else }}{{ printf "%s:%s" .Values.image.repository (.Values.image.tag | default .Chart.AppVersion) }}{{ end }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [serve, --config, /etc/oidcgate/oidcgate.yaml]
+          ports:
+            - {name: http, containerPort: 4180, protocol: TCP}
+          env:
+            {{- range $env, $key := dict "OIDCGATE_BROWSER_CLIENT_ID" "browser-client-id" "OIDCGATE_BROWSER_CLIENT_SECRET" "browser-client-secret" "OIDCGATE_DEVICE_CLIENT_ID" "device-client-id" "OIDCGATE_SESSION_KEY_CURRENT" "session-key-current" }}
+            - name: {{ $env }}
+              valueFrom: {secretKeyRef: {name: {{ include "oidcgate.secretName" $ }}, key: {{ $key }}}}
+            {{- end }}
+          volumeMounts:
+            - {name: config, mountPath: /etc/oidcgate, readOnly: true}
+          readinessProbe:
+            httpGet: {path: /_oidcgate/health/ready, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /_oidcgate/health/live, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          lifecycle: {preStop: {sleep: {seconds: 5}}}
+          resources: {{ toYaml .Values.oidcgateResources | nindent 12 }}
+          securityContext: {{ toYaml .Values.oidcgateSecurityContext | nindent 12 }}
+      volumes:
+        - name: config
+          configMap: {name: {{ include "oidcgate.fullname" . }}}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{ toYaml . | nindent 8 }}
+      {{- end }}

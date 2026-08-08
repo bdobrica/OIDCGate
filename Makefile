@@ -1,4 +1,4 @@
-.PHONY: build test test-race vet fmt fmt-check vuln verify run-echo run image image-multiarch kubernetes-validate kubernetes-kind-test
+.PHONY: build test test-race vet fmt fmt-check vuln verify run-echo run image image-multiarch kubernetes-validate kubernetes-kind-test helm-test helm-kind-test
 
 VERSION ?= dev
 SOURCE_DATE_EPOCH ?= 0
@@ -45,3 +45,9 @@ kubernetes-validate:
 
 kubernetes-kind-test: kubernetes-validate
 	sh deploy/kubernetes/kind-test.sh
+
+helm-test:
+	sh charts/oidcgate/tests/template-test.sh
+
+helm-kind-test: helm-test
+	sh charts/oidcgate/tests/kind-test.sh

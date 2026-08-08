@@ -1,0 +1,12 @@
+apiVersion: v2
+name: oidcgate
+description: Secure OIDC authentication sidecar and reverse proxy
+type: application
+version: 0.20.0
+appVersion: "0.20.0"
+kubeVersion: ">=1.27.0-0"
+home: https://github.com/bdobr/oidcgate
+sources:
+  - https://github.com/bdobr/oidcgate
+maintainers:
+  - name: OIDCGate maintainers

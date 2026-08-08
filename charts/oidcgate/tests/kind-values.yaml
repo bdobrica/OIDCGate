@@ -1,0 +1,29 @@
+replicaCount: 1
+image:
+  repository: oidcgate-kind
+  tag: test
+  pullPolicy: Never
+application:
+  image:
+    repository: oidcgate-kind-echo
+    tag: test
+    pullPolicy: Never
+oidcgateConfig:
+  server:
+    externalURL: https://tool.example.internal
+  development:
+    allowUnauthenticated: true
+secret:
+  existingSecret: ""
+  create: true
+  browserClientID: test-browser
+  browserClientSecret: test-secret
+  deviceClientID: test-device
+  sessionKeys: [AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=]
+ingress:
+  enabled: false
+networkPolicy:
+  enabled: false
+metrics:
+  annotations:
+    enabled: false

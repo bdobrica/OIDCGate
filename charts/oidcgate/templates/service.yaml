@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "oidcgate.fullname" . }}
+  labels:
+    {{- include "oidcgate.labels" . | nindent 4 }}
+  annotations:
+    {{- if .Values.metrics.annotations.enabled }}
+    prometheus.io/scrape: "true"
+    prometheus.io/path: /_oidcgate/metrics
+    prometheus.io/port: "{{ .Values.service.port }}"
+    {{- end }}
+    {{- with .Values.service.annotations }}{{ toYaml . | nindent 4 }}{{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "oidcgate.selectorLabels" . | nindent 4 }}
+  ports:
+    - {name: http, port: {{ .Values.service.port }}, targetPort: http, protocol: TCP}
