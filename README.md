@@ -397,11 +397,18 @@ server:
   listen_address: 0.0.0.0:4180
   external_url: https://tool.example.internal
   shutdown_timeout: 15s
+  read_header_timeout: 10s
+  idle_timeout: 2m
+  max_header_bytes: 1048576
 
 upstream:
   url: http://127.0.0.1:8080
   preserve_host: true
+  dial_timeout: 10s
   response_header_timeout: 30s
+  idle_connection_timeout: 90s
+  flush_interval: 100ms
+  max_request_body_bytes: 0
 
 oidc:
   issuer: https://company.okta.com/oauth2/default
@@ -721,6 +728,18 @@ from the normalized principal. Upstream application cookies, escaped paths, and
 query strings are preserved, and client cancellation propagates to the
 upstream request.
 
+The HTTP boundary is hardened without imposing whole-request read or write
+deadlines that would break long-lived streams. Header reads, idle client
+connections, upstream dialing, and upstream response headers have explicit
+timeouts. The maximum request-header size is configurable, and request bodies
+are unlimited by default or can be capped with `max_request_body_bytes`.
+WebSocket upgrades are tunneled bidirectionally; server-sent events and other
+streaming responses are flushed incrementally. A response-header timeout is a
+stable JSON `504 upstream_timeout`, other connection failures are a stable
+`502 upstream_unavailable`, and oversized bodies receive
+`413 request_too_large`. On SIGINT or SIGTERM the listener stops accepting new
+connections and active HTTP requests drain for `shutdown_timeout`.
+
 Discovery and the bounded JWKS cache control readiness. Liveness remains
 available during a provider outage, while readiness fails closed when discovery
 metadata or a fresh usable key set is unavailable. Authentication and
@@ -862,7 +881,7 @@ The initial MVP is expected to include:
 - Trusted identity-header injection.
 - Secure browser sessions and CLI credential storage.
 - Health, readiness, metrics, and structured logs.
-- WebSocket and streaming support.
+- WebSocket and streaming support with configurable limits and timeouts.
 - Okta and Kubernetes setup documentation.
 
 ## Non-goals for the MVP

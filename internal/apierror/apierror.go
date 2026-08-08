@@ -22,6 +22,8 @@ const (
 	CodeLoginTransactionExpired Code = "login_transaction_expired"
 	CodeOIDCProviderUnavailable Code = "oidc_provider_unavailable"
 	CodeUpstreamUnavailable     Code = "upstream_unavailable"
+	CodeUpstreamTimeout         Code = "upstream_timeout"
+	CodeRequestTooLarge         Code = "request_too_large"
 	CodeConfigurationError      Code = "configuration_error"
 )
 

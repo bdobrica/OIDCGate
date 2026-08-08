@@ -60,7 +60,7 @@ func serve(cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	httpServer := &http.Server{Addr: cfg.Server.ListenAddress, Handler: handler, ReadHeaderTimeout: 10_000_000_000}
+	httpServer := newHTTPServer(cfg, handler)
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
@@ -73,4 +73,12 @@ func serve(cfg config.Config) error {
 		return nil
 	}
 	return err
+}
+
+func newHTTPServer(cfg config.Config, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr: cfg.Server.ListenAddress, Handler: handler,
+		ReadHeaderTimeout: cfg.Server.ReadHeaderTimeout, IdleTimeout: cfg.Server.IdleTimeout,
+		MaxHeaderBytes: cfg.Server.MaxHeaderBytes,
+	}
 }

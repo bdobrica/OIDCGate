@@ -49,8 +49,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 		Subject: cfg.Headers.Subject, User: cfg.Headers.User, Email: cfg.Headers.Email,
 		Groups: cfg.Headers.Groups, AuthMethod: cfg.Headers.AuthMethod,
 	}
-	rawUpstream := gateproxy.New(target, cfg.Upstream.PreserveHost, identityHeaders)
+	rawUpstream := gateproxy.NewWithOptions(target, cfg.Upstream.PreserveHost, identityHeaders, gateproxy.Options{
+		DialTimeout: cfg.Upstream.DialTimeout, ResponseHeaderTimeout: cfg.Upstream.ResponseHeaderTimeout,
+		IdleConnTimeout: cfg.Upstream.IdleConnTimeout, FlushInterval: cfg.Upstream.FlushInterval,
+	})
 	upstream := observeUpstream(logger, metrics, rawUpstream)
+	upstream = gateproxy.LimitRequestBody(upstream, cfg.Upstream.MaxRequestBodyBytes)
 	discoveryReady := cfg.Development.AllowUnauthenticated
 	discoveryReason := ""
 	var keyCache *jwks.Cache

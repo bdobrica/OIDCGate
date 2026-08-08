@@ -38,6 +38,28 @@ development:
 	if len(cfg.OIDC.AllowedSigningAlgorithms) != 1 || cfg.OIDC.AllowedSigningAlgorithms[0] != "RS256" || cfg.OIDC.ClockSkew.String() != "30s" {
 		t.Fatalf("unexpected token validation defaults: %+v", cfg.OIDC)
 	}
+	if cfg.Server.ReadHeaderTimeout != 10*time.Second || cfg.Server.IdleTimeout != 2*time.Minute || cfg.Server.MaxHeaderBytes != 1<<20 {
+		t.Fatalf("unexpected server hardening defaults: %+v", cfg.Server)
+	}
+	if cfg.Upstream.DialTimeout != 10*time.Second || cfg.Upstream.ResponseHeaderTimeout != 30*time.Second || cfg.Upstream.IdleConnTimeout != 90*time.Second || cfg.Upstream.FlushInterval != 100*time.Millisecond || cfg.Upstream.MaxRequestBodyBytes != 0 {
+		t.Fatalf("unexpected upstream hardening defaults: %+v", cfg.Upstream)
+	}
+}
+
+func TestLoadRejectsUnsafeHTTPHardeningValues(t *testing.T) {
+	base := "server:\n  external_url: https://tool.example.test\nupstream:\n  url: http://127.0.0.1:8080\ndevelopment:\n  allow_unauthenticated: true\n"
+	for _, test := range []struct{ name, old, replacement, want string }{
+		{"header size", "server:\n  external_url: https://tool.example.test\n", "server:\n  external_url: https://tool.example.test\n  max_header_bytes: 0\n", "maximum header size"},
+		{"response timeout", "upstream:\n  url: http://127.0.0.1:8080\n", "upstream:\n  url: http://127.0.0.1:8080\n  response_header_timeout: 0s\n", "upstream timeouts"},
+		{"body limit", "upstream:\n  url: http://127.0.0.1:8080\n", "upstream:\n  url: http://127.0.0.1:8080\n  max_request_body_bytes: -1\n", "max_request_body_bytes"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := Load(writeConfig(t, strings.Replace(base, test.old, test.replacement, 1)))
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("expected %q, got %v", test.want, err)
+			}
+		})
+	}
 }
 
 func TestLoadRejectsUnsafeTokenValidation(t *testing.T) {

@@ -25,14 +25,22 @@ type Config struct {
 }
 
 type Server struct {
-	ListenAddress   string        `yaml:"listen_address"`
-	ExternalURL     string        `yaml:"external_url"`
-	ShutdownTimeout time.Duration `yaml:"shutdown_timeout"`
+	ListenAddress     string        `yaml:"listen_address"`
+	ExternalURL       string        `yaml:"external_url"`
+	ShutdownTimeout   time.Duration `yaml:"shutdown_timeout"`
+	ReadHeaderTimeout time.Duration `yaml:"read_header_timeout"`
+	IdleTimeout       time.Duration `yaml:"idle_timeout"`
+	MaxHeaderBytes    int           `yaml:"max_header_bytes"`
 }
 
 type Upstream struct {
-	URL          string `yaml:"url"`
-	PreserveHost bool   `yaml:"preserve_host"`
+	URL                   string        `yaml:"url"`
+	PreserveHost          bool          `yaml:"preserve_host"`
+	DialTimeout           time.Duration `yaml:"dial_timeout"`
+	ResponseHeaderTimeout time.Duration `yaml:"response_header_timeout"`
+	IdleConnTimeout       time.Duration `yaml:"idle_connection_timeout"`
+	FlushInterval         time.Duration `yaml:"flush_interval"`
+	MaxRequestBodyBytes   int64         `yaml:"max_request_body_bytes"`
 }
 
 type OIDC struct {
@@ -102,7 +110,8 @@ func Load(path string) (Config, error) {
 
 func defaults() Config {
 	return Config{
-		Server: Server{ListenAddress: "0.0.0.0:4180", ShutdownTimeout: 15 * time.Second},
+		Server:   Server{ListenAddress: "0.0.0.0:4180", ShutdownTimeout: 15 * time.Second, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 1 << 20},
+		Upstream: Upstream{DialTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 90 * time.Second, FlushInterval: 100 * time.Millisecond},
 		OIDC: OIDC{
 			DiscoveryTimeout:         10 * time.Second,
 			AllowedSigningAlgorithms: []string{"RS256"},
@@ -134,6 +143,12 @@ func (c Config) Validate() error {
 	}
 	if c.Server.ShutdownTimeout <= 0 {
 		problems = append(problems, errors.New("server.shutdown_timeout must be positive"))
+	}
+	if c.Server.ReadHeaderTimeout <= 0 || c.Server.IdleTimeout <= 0 || c.Server.MaxHeaderBytes <= 0 {
+		problems = append(problems, errors.New("server read-header timeout, idle timeout, and maximum header size must be positive"))
+	}
+	if c.Upstream.DialTimeout <= 0 || c.Upstream.ResponseHeaderTimeout <= 0 || c.Upstream.IdleConnTimeout <= 0 || c.Upstream.FlushInterval < 0 || c.Upstream.MaxRequestBodyBytes < 0 {
+		problems = append(problems, errors.New("upstream timeouts must be positive, flush_interval must be non-negative, and max_request_body_bytes must not be negative"))
 	}
 	for name, raw := range map[string]string{"server.external_url": c.Server.ExternalURL, "upstream.url": c.Upstream.URL} {
 		u, err := url.Parse(raw)

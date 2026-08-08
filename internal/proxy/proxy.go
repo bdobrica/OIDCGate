@@ -1,11 +1,16 @@
 package proxy
 
 import (
+	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"time"
 
+	"github.com/bdobr/oidcgate/internal/apierror"
 	"github.com/bdobr/oidcgate/internal/authn"
 )
 
@@ -23,12 +28,33 @@ type IdentityHeaders struct {
 	AuthMethod string
 }
 
+type Options struct {
+	DialTimeout           time.Duration
+	ResponseHeaderTimeout time.Duration
+	IdleConnTimeout       time.Duration
+	FlushInterval         time.Duration
+}
+
 func (h IdentityHeaders) all() []string {
 	return []string{h.Subject, h.User, h.Email, h.Groups, h.AuthMethod}
 }
 
 func New(target *url.URL, preserveHost bool, identityHeaders IdentityHeaders) *httputil.ReverseProxy {
+	return NewWithOptions(target, preserveHost, identityHeaders, Options{})
+}
+
+func NewWithOptions(target *url.URL, preserveHost bool, identityHeaders IdentityHeaders, options Options) *httputil.ReverseProxy {
 	p := &httputil.ReverseProxy{}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if options.DialTimeout > 0 {
+		transport.DialContext = (&net.Dialer{Timeout: options.DialTimeout, KeepAlive: 30 * time.Second}).DialContext
+	}
+	transport.ResponseHeaderTimeout = options.ResponseHeaderTimeout
+	if options.IdleConnTimeout > 0 {
+		transport.IdleConnTimeout = options.IdleConnTimeout
+	}
+	p.Transport = transport
+	p.FlushInterval = options.FlushInterval
 	p.Rewrite = func(r *httputil.ProxyRequest) {
 		for _, h := range untrustedIdentityHeaders {
 			deleteHeaderFold(r.Out.Header, h)
@@ -51,12 +77,42 @@ func New(target *url.URL, preserveHost bool, identityHeaders IdentityHeaders) *h
 			r.Out.Host = r.In.Host
 		}
 	}
-	p.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadGateway)
-		_, _ = w.Write([]byte(`{"error":"upstream_unavailable","message":"The upstream service is unavailable."}` + "\n"))
+	p.ErrorHandler = func(w http.ResponseWriter, request *http.Request, err error) {
+		var maxBytesError *http.MaxBytesError
+		if errors.As(err, &maxBytesError) {
+			writeError(w, http.StatusRequestEntityTooLarge, apierror.CodeRequestTooLarge, "The request body exceeds the configured limit.")
+			return
+		}
+		if request.Context().Err() == nil && (errors.Is(err, context.DeadlineExceeded) || isTimeout(err)) {
+			writeError(w, http.StatusGatewayTimeout, apierror.CodeUpstreamTimeout, "The upstream service timed out.")
+			return
+		}
+		writeError(w, http.StatusBadGateway, apierror.CodeUpstreamUnavailable, "The upstream service is unavailable.")
 	}
 	return p
+}
+
+func LimitRequestBody(next http.Handler, maxBytes int64) http.Handler {
+	if maxBytes <= 0 {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength > maxBytes {
+			writeError(w, http.StatusRequestEntityTooLarge, apierror.CodeRequestTooLarge, "The request body exceeds the configured limit.")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isTimeout(err error) bool {
+	var netError net.Error
+	return errors.As(err, &netError) && netError.Timeout()
+}
+
+func writeError(w http.ResponseWriter, status int, code apierror.Code, message string) {
+	apierror.WriteJSON(w, status, apierror.Error{Code: code, Message: message})
 }
 
 func setIdentityHeader(header http.Header, name, value string) {

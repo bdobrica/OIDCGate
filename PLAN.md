@@ -755,11 +755,18 @@ server:
   listen_address: 0.0.0.0:4180
   external_url: https://tool.example.internal
   shutdown_timeout: 15s
+  read_header_timeout: 10s
+  idle_timeout: 2m
+  max_header_bytes: 1048576
 
 upstream:
   url: http://127.0.0.1:8080
   preserve_host: true
+  dial_timeout: 10s
   response_header_timeout: 30s
+  idle_connection_timeout: 90s
+  flush_interval: 100ms
+  max_request_body_bytes: 0
 
 oidc:
   issuer: https://company.okta.com/oauth2/default
@@ -1324,9 +1331,10 @@ Exit criteria:
 Current status: bearer authentication and global scope/group authorization are
 enforced in the production request pipeline. The authenticated proxy boundary
 now strips credentials and forged identity, injects configured normalized
-identity fields, preserves upstream cookies and path/query behavior, and
-propagates cancellation. Baseline metrics and the remaining hardened streaming
-proxy behavior are subsequent increments.
+identity fields, preserves upstream cookies and path/query behavior, propagates
+cancellation, supports WebSockets and streaming, enforces configurable limits
+and timeouts, and drains active requests during graceful shutdown. Baseline
+metrics are also complete.
 
 Deliverables:
 
@@ -1496,10 +1504,10 @@ Candidate deliverables:
 - [x] Inject normalized identity headers.
 - [x] Handle upstream errors.
 - [x] Support request cancellation.
-- [ ] Test WebSockets.
-- [ ] Test streaming.
+- [x] Test WebSockets.
+- [x] Test streaming.
 - [x] Test escaped paths and query strings.
-- [ ] Add proxy metrics.
+- [x] Add proxy metrics.
 
 ### P0: Browser flow
 

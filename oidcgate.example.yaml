@@ -2,10 +2,19 @@ server:
   listen_address: 0.0.0.0:4180
   external_url: http://localhost:4180
   shutdown_timeout: 15s
+  read_header_timeout: 10s
+  idle_timeout: 2m
+  max_header_bytes: 1048576
 
 upstream:
   url: http://127.0.0.1:8080
   preserve_host: true
+  dial_timeout: 10s
+  response_header_timeout: 30s
+  idle_connection_timeout: 90s
+  flush_interval: 100ms
+  # Zero allows streaming request bodies of any size.
+  max_request_body_bytes: 0
 
 # This switch exists only to exercise the proxy without authentication.
 # Never enable it in a shared or production environment.

@@ -38,14 +38,14 @@ func TestStableCodeValues(t *testing.T) {
 		"invalid_issuer", "invalid_audience", "missing_scope",
 		"group_not_allowed", "login_transaction_invalid",
 		"login_transaction_expired", "oidc_provider_unavailable",
-		"upstream_unavailable", "configuration_error",
+		"upstream_unavailable", "upstream_timeout", "request_too_large", "configuration_error",
 	}
 	got := []Code{
 		CodeAuthenticationRequired, CodeInvalidBearerToken, CodeTokenExpired,
 		CodeInvalidIssuer, CodeInvalidAudience, CodeMissingScope,
 		CodeGroupNotAllowed, CodeLoginTransactionInvalid,
 		CodeLoginTransactionExpired, CodeOIDCProviderUnavailable,
-		CodeUpstreamUnavailable, CodeConfigurationError,
+		CodeUpstreamUnavailable, CodeUpstreamTimeout, CodeRequestTooLarge, CodeConfigurationError,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("codes = %#v, want %#v", got, want)
