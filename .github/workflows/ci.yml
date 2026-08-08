@@ -37,3 +37,22 @@ jobs:
         run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
       - name: Scan reachable dependencies
         run: govulncheck ./...
+
+  release-hardening:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: .go-version, cache: true}
+      - name: Fuzz parser smoke suite
+        run: make fuzz-smoke
+      - name: Generate and verify SBOM
+        run: make sbom-verify
+      - name: Record proxy benchmark
+        run: make benchmark-report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-hardening-evidence
+          path: |
+            /tmp/oidcgate.cdx.json
+            /tmp/oidcgate-benchmark.txt

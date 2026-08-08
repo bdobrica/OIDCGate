@@ -23,6 +23,7 @@ import (
 	"github.com/bdobr/oidcgate/internal/discovery"
 	"github.com/bdobr/oidcgate/internal/jwks"
 	gateproxy "github.com/bdobr/oidcgate/internal/proxy"
+	"github.com/bdobr/oidcgate/internal/ratelimit"
 	"github.com/bdobr/oidcgate/internal/session"
 	"github.com/bdobr/oidcgate/internal/telemetry"
 	"github.com/bdobr/oidcgate/pkg/protocol"
@@ -166,6 +167,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 		}, browserSessions, browserLogin, cfg.Session.CookieName, upstream)
 	}
 	mux := http.NewServeMux()
+	loginLimiter := ratelimit.New(cfg.Session.LoginRateLimit, cfg.Session.LoginRateWindow, cfg.Session.MaxLoginRateClients, nil)
 	mux.HandleFunc("GET /_oidcgate/health/live", func(w http.ResponseWriter, _ *http.Request) {
 		jsonResponse(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -185,6 +187,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 	})
 	mux.Handle("GET /_oidcgate/metrics", metrics.Handler())
 	mux.HandleFunc("GET /_oidcgate/login", func(w http.ResponseWriter, r *http.Request) {
+		if !loginLimiter.Allow(r.RemoteAddr) {
+			w.Header().Set("Retry-After", strconv.Itoa(int(cfg.Session.LoginRateWindow.Seconds())))
+			writeNegotiatedError(w, r, http.StatusTooManyRequests, apierror.Error{Code: "rate_limited", Message: "Too many login attempts. Try again later."})
+			telemetry.Audit(logger, slog.LevelWarn, "browser_login", "denied", slog.String("error_code", "rate_limited"))
+			return
+		}
 		if browserLogin == nil {
 			writeNegotiatedError(w, r, http.StatusServiceUnavailable, apierror.Error{Code: apierror.CodeOIDCProviderUnavailable, Message: "Browser login is unavailable."})
 			return

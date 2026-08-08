@@ -1,9 +1,11 @@
-.PHONY: build test test-race vet fmt fmt-check vuln verify run-echo run image image-multiarch kubernetes-validate kubernetes-kind-test helm-test helm-kind-test
+.PHONY: build test test-race vet fmt fmt-check vuln fuzz-smoke benchmark-report sbom sbom-verify release-dry-run verify run-echo run image image-multiarch kubernetes-validate kubernetes-kind-test helm-test helm-kind-test
 
 VERSION ?= dev
 SOURCE_DATE_EPOCH ?= 0
 CREATED ?= 1970-01-01T00:00:00Z
 IMAGE ?= oidcgate:$(VERSION)
+SBOM ?= /tmp/oidcgate.cdx.json
+BENCHMARK_REPORT ?= /tmp/oidcgate-benchmark.txt
 
 build:
 	go build ./cmd/oidcgate ./cmd/oidcgate-cli
@@ -25,6 +27,24 @@ fmt-check:
 
 vuln:
 	govulncheck ./...
+
+fuzz-smoke:
+	go test ./internal/authn -run '^$$' -fuzz FuzzTokenParserFailsClosed -fuzztime 3s
+	go test ./internal/browserflow -run '^$$' -fuzz FuzzValidateReturnPath -fuzztime 3s
+	go test ./internal/jwks -run '^$$' -fuzz FuzzJWKSParserIsBounded -fuzztime 3s
+	go test ./internal/session -run '^$$' -fuzz FuzzSessionCookieParserFailsClosed -fuzztime 3s
+
+benchmark-report:
+	{ go version; go env GOOS GOARCH; go test ./internal/proxy -run '^$$' -bench BenchmarkProxyRequest -benchmem -count 5; } > $(BENCHMARK_REPORT)
+	@echo "benchmark report: $(BENCHMARK_REPORT)"
+
+sbom:
+	go run ./internal/releasecmd -output $(SBOM)
+
+sbom-verify: sbom
+	go run ./internal/releasecmd -verify $(SBOM)
+
+release-dry-run: fmt-check vet test-race build vuln fuzz-smoke sbom-verify benchmark-report helm-test
 
 verify: fmt-check vet test-race build vuln
 

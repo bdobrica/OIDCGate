@@ -129,7 +129,7 @@ func TestLoadBrowserLoginDefaultsAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Session.CookieName != "__Host-oidcgate" || cfg.Session.Lifetime != 8*time.Hour || cfg.Session.LoginTransactionLifetime != 5*time.Minute || cfg.Session.MaxLoginTransactions != 10000 {
+	if cfg.Session.CookieName != "__Host-oidcgate" || cfg.Session.Lifetime != 8*time.Hour || cfg.Session.LoginTransactionLifetime != 5*time.Minute || cfg.Session.MaxLoginTransactions != 10000 || cfg.Session.LoginRateLimit != 20 || cfg.Session.LoginRateWindow != time.Minute || cfg.Session.MaxLoginRateClients != 10000 {
 		t.Fatalf("browser defaults=%+v", cfg.Session)
 	}
 	for _, test := range []struct{ name, old, replacement, want string }{
@@ -138,6 +138,7 @@ func TestLoadBrowserLoginDefaultsAndValidation(t *testing.T) {
 		{"bad key", key, "short", "32-byte key"},
 		{"bad previous key", "keys: [" + key + "]", "keys: [" + key + ", short]", "session.keys[1]"},
 		{"excessive lifetime", "session:\n  keys: [" + key + "]", "session:\n  lifetime: 25h\n  keys: [" + key + "]", "24 hours"},
+		{"invalid login rate", "session:\n  keys: [" + key + "]", "session:\n  login_rate_limit: 0\n  keys: [" + key + "]", "login rate limit"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := Load(writeConfig(t, strings.Replace(valid, test.old, test.replacement, 1)))

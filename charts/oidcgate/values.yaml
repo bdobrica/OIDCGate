@@ -40,6 +40,10 @@ oidcgateConfig:
     allowedGroups: [engineering]
     groupClaim: groups
     groupMatch: any
+  session:
+    loginRateLimit: 20
+    loginRateWindow: 1m
+    maxLoginRateClients: 10000
   development:
     allowUnauthenticated: false
 

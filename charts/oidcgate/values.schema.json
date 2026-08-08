@@ -15,7 +15,7 @@
       }
     },
     "oidcgateConfig": {
-      "type": "object", "additionalProperties": false, "required": ["server", "upstream", "oidc", "authorization", "development"],
+      "type": "object", "additionalProperties": false, "required": ["server", "upstream", "oidc", "authorization", "session", "development"],
       "properties": {
         "server": {"type": "object", "additionalProperties": false, "required": ["externalURL"], "properties": {"externalURL": {"type": "string", "pattern": "^https://[^/]+(?:/.*)?$"}}},
         "upstream": {"type": "object", "additionalProperties": false, "required": ["preserveHost", "maxRequestBodyBytes"], "properties": {"preserveHost": {"type": "boolean"}, "maxRequestBodyBytes": {"type": "integer", "minimum": 0}}},
@@ -27,6 +27,9 @@
         "authorization": {"type": "object", "additionalProperties": false, "required": ["requiredScopes", "allowedGroups", "groupClaim", "groupMatch"], "properties": {
           "requiredScopes": {"type": "array", "items": {"type": "string"}}, "allowedGroups": {"type": "array", "items": {"type": "string"}},
           "groupClaim": {"type": "string", "minLength": 1}, "groupMatch": {"enum": ["any", "all"]}
+        }},
+        "session": {"type": "object", "additionalProperties": false, "required": ["loginRateLimit", "loginRateWindow", "maxLoginRateClients"], "properties": {
+          "loginRateLimit": {"type": "integer", "minimum": 1}, "loginRateWindow": {"type": "string", "pattern": "^[1-9][0-9]*[sm]$"}, "maxLoginRateClients": {"type": "integer", "minimum": 1}
         }},
         "development": {"type": "object", "additionalProperties": false, "required": ["allowUnauthenticated"], "properties": {"allowUnauthenticated": {"type": "boolean"}}}
       }

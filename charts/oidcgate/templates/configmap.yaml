@@ -37,6 +37,9 @@ data:
       lifetime: 8h
       login_transaction_lifetime: 5m
       max_login_transactions: 10000
+      login_rate_limit: {{ .Values.oidcgateConfig.session.loginRateLimit }}
+      login_rate_window: {{ .Values.oidcgateConfig.session.loginRateWindow | quote }}
+      max_login_rate_clients: {{ .Values.oidcgateConfig.session.maxLoginRateClients }}
       keys: [${OIDCGATE_SESSION_KEY_CURRENT}]
     authorization:
       required_scopes: {{ .Values.oidcgateConfig.authorization.requiredScopes | toJson }}

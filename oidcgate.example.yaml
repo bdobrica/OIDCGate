@@ -46,6 +46,10 @@ session:
   lifetime: 8h
   login_transaction_lifetime: 5m
   max_login_transactions: 10000
+  # Per direct peer. Forwarded headers are not trusted for rate-limit identity.
+  login_rate_limit: 20
+  login_rate_window: 1m
+  max_login_rate_clients: 10000
   # keys: [${OIDCGATE_SESSION_KEY_CURRENT}]
 
 authorization:

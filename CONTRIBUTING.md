@@ -42,6 +42,12 @@ vulnerability checks. Use `go run ./cmd/echo-upstream` and, in another terminal,
 smoke test. The example configuration is development-only and must not be
 exposed on a shared network.
 
+For release-sensitive changes, `make release-dry-run` additionally runs parser
+fuzz smoke tests, generates and verifies the CycloneDX SBOM, records the proxy
+benchmark, and validates the Helm chart. See the
+[release checklist](docs/release-checklist.md) and
+[compatibility policy](docs/compatibility.md).
+
 Security-sensitive changes should include negative tests and an update to `docs/threat-model.md` when they alter a trust boundary.
 
 Architecture decisions live in `docs/adr`. Add or supersede an ADR when a change

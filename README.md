@@ -2,7 +2,7 @@
 
 > An OIDC authentication sidecar and reverse proxy for HTTP services that do not implement authentication themselves.
 
-[![Status: Planning](https://img.shields.io/badge/status-planning-blue)](#project-status)
+[![Status: Release candidate hardening](https://img.shields.io/badge/status-release--candidate%20hardening-blue)](#project-status)
 [![Language: Go](https://img.shields.io/badge/language-Go-00ADD8)](https://go.dev/)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](./LICENSE)
 
@@ -37,6 +37,9 @@ helm upgrade --install protected-tool charts/oidcgate \
 
 Operational procedures and common failures are covered in
 [operations](docs/operations.md) and [troubleshooting](docs/troubleshooting.md).
+Release consumers should also review the [compatibility policy](docs/compatibility.md),
+[performance baseline](docs/performance.md), [threat model](docs/threat-model.md),
+and [release checklist](docs/release-checklist.md).
 
 ## Why OIDCGate?
 

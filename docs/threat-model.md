@@ -1,6 +1,6 @@
 # Threat model
 
-This is the bootstrap threat model. It must evolve with each authentication feature.
+This threat model was reviewed for the MVP release-candidate hardening pass.
 
 ## Trust boundaries
 
@@ -25,10 +25,15 @@ This is the bootstrap threat model. It must evolve with each authentication feat
 | Token substitution | The request pipeline enforces signature, issuer, audience, access-token type when available, algorithm, key compatibility, and bounded claims without credential fallback; restored browser snapshots are authenticated and reauthorized | Add browser-session precedence regression coverage |
 | Ambiguous credentials | The request pipeline rejects duplicate, combined, malformed, and non-Bearer Authorization values before validation and never falls back | Add browser-session precedence regression coverage in Step 16 |
 | Missing authorization policy | Global scope/group policy runs after trusted principal creation and denies when no allow rule is configured | Add deterministic route policy after MVP |
+| Authentication traffic exhaustion | Browser-login initiation is limited per direct peer in bounded memory; pending transactions and token/claim/group sizes are capped; unknown-key JWKS refreshes are deduplicated and rate-limited | Configure the direct peer boundary correctly and monitor denials/provider failures |
+| Provider outage and key rotation | Unexpired cached JWKS continue local validation during refresh failure; expired state fails readiness and closed; current/previous session keys provide a bounded rotation overlap | Drill provider and session-key rotation before release and retain evidence |
+| Release artifact substitution | Signed source tag, checksums, deterministic CycloneDX SBOM, keyless Sigstore bundles, and workflow identity bind release evidence | Verify signatures and bundles from a clean environment before deployment |
 
-## Known bootstrap limitation
+## Accepted MVP limitations
 
-Browser sessions are stateless, cannot be individually revoked before expiry,
-and are not yet accepted by protected application routes. Production
-requests currently support bearer authentication only. The development bypass
-is solely for local proxy testing and is unsafe for shared environments.
+Browser sessions are stateless and cannot be individually revoked before
+expiry. Rate limiting is per process and direct peer, so replicas do not share
+counters and an ingress may aggregate clients; it is a defense-in-depth bound,
+not a replacement for edge controls. Local JWT validation cannot provide
+immediate token revocation. The development bypass remains unsafe for shared
+environments.

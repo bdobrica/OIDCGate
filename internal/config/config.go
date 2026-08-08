@@ -69,6 +69,9 @@ type Session struct {
 	Lifetime                 time.Duration `yaml:"lifetime"`
 	LoginTransactionLifetime time.Duration `yaml:"login_transaction_lifetime"`
 	MaxLoginTransactions     int           `yaml:"max_login_transactions"`
+	LoginRateLimit           int           `yaml:"login_rate_limit"`
+	LoginRateWindow          time.Duration `yaml:"login_rate_window"`
+	MaxLoginRateClients      int           `yaml:"max_login_rate_clients"`
 }
 
 type Authorization struct {
@@ -123,7 +126,7 @@ func defaults() Config {
 		},
 		Authorization: Authorization{GroupClaim: "groups", GroupMatch: "any"},
 		Headers:       Headers{Subject: "X-OIDCGate-Subject", User: "X-OIDCGate-User", Email: "X-OIDCGate-Email", Groups: "X-OIDCGate-Groups", AuthMethod: "X-OIDCGate-Auth-Method"},
-		Session:       Session{CookieName: "__Host-oidcgate", Lifetime: 8 * time.Hour, LoginTransactionLifetime: 5 * time.Minute, MaxLoginTransactions: 10000},
+		Session:       Session{CookieName: "__Host-oidcgate", Lifetime: 8 * time.Hour, LoginTransactionLifetime: 5 * time.Minute, MaxLoginTransactions: 10000, LoginRateLimit: 20, LoginRateWindow: time.Minute, MaxLoginRateClients: 10000},
 	}
 }
 
@@ -213,6 +216,9 @@ func (c Config) Validate() error {
 	}
 	if c.Session.MaxLoginTransactions <= 0 {
 		problems = append(problems, errors.New("session.max_login_transactions must be positive"))
+	}
+	if c.Session.LoginRateLimit <= 0 || c.Session.LoginRateWindow <= 0 || c.Session.LoginRateWindow > time.Hour || c.Session.MaxLoginRateClients <= 0 {
+		problems = append(problems, errors.New("session login rate limit, window (at most one hour), and client bound must be positive"))
 	}
 	if c.Session.CookieName == "" || !strings.HasPrefix(c.Session.CookieName, "__Host-") {
 		problems = append(problems, errors.New("session.cookie_name must use the __Host- prefix"))

@@ -1437,16 +1437,16 @@ Exit criteria:
 
 Deliverables:
 
-- Full threat-model review.
-- Fuzz tests.
-- WebSocket and streaming verification.
-- Load and latency tests.
-- Key-rotation tests.
-- Session-size and group-claim limits.
-- Rate limiting for authentication and forced JWKS refresh paths.
-- SBOM and signed release artifacts.
-- Upgrade and compatibility policy.
-- Release checklist.
+- [x] Full threat-model review.
+- [x] Fuzz tests.
+- [x] WebSocket and streaming verification.
+- [x] Load and latency tests.
+- [x] Key-rotation tests.
+- [x] Session-size and group-claim limits.
+- [x] Rate limiting for authentication and forced JWKS refresh paths.
+- [x] SBOM and signed release artifacts.
+- [x] Upgrade and compatibility policy.
+- [x] Release checklist.
 
 Exit criteria:
 
@@ -1570,17 +1570,17 @@ Candidate deliverables:
 
 ### P1: Operations and hardening
 
-- [ ] Add session-key rotation.
+- [x] Add session-key rotation.
 - [x] Add JWKS cache metrics.
-- [ ] Add login rate limits.
-- [ ] Add token-size limit.
-- [ ] Add group-count and claim-size limits.
+- [x] Add login rate limits.
+- [x] Add token-size limit.
+- [x] Add group-count and claim-size limits.
 - [x] Add sanitized audit events.
 - [ ] Add profiling only behind an explicitly disabled-by-default admin listener.
-- [ ] Add fuzz tests.
-- [ ] Add load tests.
-- [ ] Produce SBOM.
-- [ ] Sign release artifacts.
+- [x] Add fuzz tests.
+- [x] Add load tests.
+- [x] Produce SBOM.
+- [x] Sign release artifacts.
 
 ### P2: Enhancements
 
