@@ -694,7 +694,9 @@ correlation and pass through centralized field and credential redaction.
 
 OIDCGate must never log authorization headers, cookies, tokens, authorization codes, device codes, PKCE verifiers, or encryption keys.
 
-Browser login initiation is available at `/_oidcgate/login?return_to=/relative/path` when a browser client and session key are configured. OIDCGate accepts only relative return paths, creates a five-minute encrypted transaction cookie, and redirects with fresh `state`, `nonce`, and PKCE S256 values. `/_oidcgate/callback` consumes that transaction once, exchanges the code using PKCE and the configured client authentication, validates the signed ID token and nonce, applies the authorization policy, and redirects only to the validated relative path. Encrypted durable browser sessions are added in the next execution step.
+Browser login initiation is available at `/_oidcgate/login?return_to=/relative/path` when a browser client and session key are configured. OIDCGate accepts only relative return paths, creates a five-minute encrypted transaction cookie, and redirects with fresh `state`, `nonce`, and PKCE S256 values. `/_oidcgate/callback` consumes that transaction once, exchanges the code using PKCE and the configured client authentication, validates the signed ID token and nonce, applies the authorization policy, and creates a short-lived encrypted authorization snapshot before redirecting only to the validated relative path.
+
+The browser session is a versioned AES-256-GCM `__Host-` cookie with `Secure`, `HttpOnly`, `SameSite=Lax`, and `Path=/`; it never contains provider tokens. The first configured 32-byte key encrypts new sessions and all configured keys can decrypt during rotation. Sessions are capped at 24 hours and by the provider identity and cookie-size limits. `GET /_oidcgate/user` returns the restored, reauthorized normalized identity, while `GET /_oidcgate/logout` clears the session and redirects to `/`. Protected application requests begin consuming browser sessions in Step 16.
 
 ## Development
 

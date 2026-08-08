@@ -20,13 +20,15 @@ This is the bootstrap threat model. It must evolve with each authentication feat
 | CLI credential-profile confusion | Public metadata is strictly schema-versioned and validated; CLI discovery requires HTTPS, constrains redirects to the original origin, and keys profiles by issuer, client ID, audience, normalized scopes, and service ID | Bind stored credentials to this profile key in the credential-storage step |
 | Open access | Authentication is deny-by-default; unauthenticated proxying requires an explicit development switch | Remove the switch from production examples |
 | Upstream failure disclosure | Clients receive a stable, generic JSON error | Add sanitized internal failure logging |
-| Open redirect | No browser redirects exist yet | Add relative-path validation before browser flow |
-| Token substitution | The request pipeline enforces signature, issuer, audience, access-token type when available, algorithm, key compatibility, and bounded claims without credential fallback | Add browser-session precedence regression coverage when sessions exist |
-| Ambiguous credentials | The request pipeline rejects duplicate, combined, malformed, and non-Bearer Authorization values before validation and never falls back | Add browser-session precedence regression coverage when sessions exist |
+| Open redirect | Login transactions retain only validated relative paths and callback redirects use only the consumed transaction value | Keep redirect parsing fuzz coverage |
+| Session theft or forgery | Versioned AES-256-GCM snapshots contain no provider tokens; secure HTTP-only host-only cookies, strict lifetime/size bounds, current/previous key rotation, and logout clearing limit exposure | Add browser-session request-pipeline precedence coverage |
+| Token substitution | The request pipeline enforces signature, issuer, audience, access-token type when available, algorithm, key compatibility, and bounded claims without credential fallback; restored browser snapshots are authenticated and reauthorized | Add browser-session precedence regression coverage |
+| Ambiguous credentials | The request pipeline rejects duplicate, combined, malformed, and non-Bearer Authorization values before validation and never falls back | Add browser-session precedence regression coverage in Step 16 |
 | Missing authorization policy | Global scope/group policy runs after trusted principal creation and denies when no allow rule is configured | Add deterministic route policy after MVP |
 
 ## Known bootstrap limitation
 
-Browser sessions and device authorization are not implemented. Production
+Browser sessions are stateless, cannot be individually revoked before expiry,
+and are not yet accepted by protected application routes. Production
 requests currently support bearer authentication only. The development bypass
 is solely for local proxy testing and is unsafe for shared environments.

@@ -179,8 +179,12 @@ func (c Config) Validate() error {
 		}
 		if len(c.Session.Keys) == 0 {
 			problems = append(problems, errors.New("session.keys must contain a base64-encoded 32-byte key when browser_client_id is configured"))
-		} else if key, err := base64.StdEncoding.DecodeString(c.Session.Keys[0]); err != nil || len(key) != 32 {
-			problems = append(problems, errors.New("session.keys[0] must be a base64-encoded 32-byte key"))
+		} else {
+			for index, encoded := range c.Session.Keys {
+				if key, err := base64.StdEncoding.Strict().DecodeString(encoded); err != nil || len(key) != 32 {
+					problems = append(problems, fmt.Errorf("session.keys[%d] must be a base64-encoded 32-byte key", index))
+				}
+			}
 		}
 		if external, err := url.Parse(c.Server.ExternalURL); err != nil || external.Scheme != "https" {
 			problems = append(problems, errors.New("server.external_url must use HTTPS when browser login is configured"))
@@ -189,8 +193,8 @@ func (c Config) Validate() error {
 	if c.Session.LoginTransactionLifetime <= 0 || c.Session.LoginTransactionLifetime > 15*time.Minute {
 		problems = append(problems, errors.New("session.login_transaction_lifetime must be between zero and 15 minutes"))
 	}
-	if c.Session.Lifetime <= 0 {
-		problems = append(problems, errors.New("session.lifetime must be positive"))
+	if c.Session.Lifetime <= 0 || c.Session.Lifetime > 24*time.Hour {
+		problems = append(problems, errors.New("session.lifetime must be between zero and 24 hours"))
 	}
 	if c.Session.MaxLoginTransactions <= 0 {
 		problems = append(problems, errors.New("session.max_login_transactions must be positive"))

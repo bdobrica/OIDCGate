@@ -21,6 +21,7 @@ import (
 	"github.com/bdobr/oidcgate/internal/discovery"
 	"github.com/bdobr/oidcgate/internal/jwks"
 	gateproxy "github.com/bdobr/oidcgate/internal/proxy"
+	"github.com/bdobr/oidcgate/internal/session"
 	"github.com/bdobr/oidcgate/internal/telemetry"
 	"github.com/bdobr/oidcgate/pkg/protocol"
 	"github.com/felixge/httpsnoop"
@@ -55,6 +56,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 	var browserLogin *browserflow.Manager
 	var browserExchange *browserflow.Exchanger
 	var browserIDTokens *authn.IDTokenValidator
+	var browserSessions *session.Manager
 	if !cfg.Development.AllowUnauthenticated {
 		timeout := cfg.OIDC.DiscoveryTimeout
 		if timeout <= 0 {
@@ -136,6 +138,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 				if err != nil {
 					return nil, fmt.Errorf("initialize browser ID-token validator: %w", err)
 				}
+				browserSessions, err = session.New(session.Options{Keys: cfg.Session.Keys, CookieName: cfg.Session.CookieName, Lifetime: cfg.Session.Lifetime, MaxListItems: cfg.OIDC.MaxListItems, MaxValueSize: cfg.OIDC.MaxClaimValueSize})
+				if err != nil {
+					return nil, fmt.Errorf("initialize browser sessions: %w", err)
+				}
 			}
 		} else if ctx.Err() != nil {
 			return nil, fmt.Errorf("OIDC discovery canceled: %w", ctx.Err())
@@ -187,7 +193,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 		http.Redirect(w, r, location, http.StatusFound)
 	})
 	mux.HandleFunc("GET /_oidcgate/callback", func(w http.ResponseWriter, r *http.Request) {
-		if browserExchange == nil || browserIDTokens == nil {
+		if browserExchange == nil || browserIDTokens == nil || browserSessions == nil {
 			apierror.WriteJSON(w, http.StatusServiceUnavailable, apierror.Error{Code: apierror.CodeOIDCProviderUnavailable, Message: "Browser login is unavailable."})
 			return
 		}
@@ -217,13 +223,64 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 			telemetry.Audit(logger, slog.LevelWarn, "browser_login", "denied", slog.String("error_code", string(denied.Code)), slog.String("principal_subject_hash", telemetry.SubjectHash(principal.Subject)))
 			return
 		}
+		sessionCookie, sessionErr := browserSessions.NewCookie(principal)
+		if sessionErr != nil {
+			apierror.WriteJSON(w, http.StatusBadRequest, apierror.Error{Code: apierror.CodeLoginTransactionInvalid, Message: "The authenticated identity is too large for a browser session."})
+			telemetry.Audit(logger, slog.LevelWarn, "browser_login", "denied", slog.String("error_code", "session_creation_failed"), slog.String("principal_subject_hash", telemetry.SubjectHash(principal.Subject)))
+			return
+		}
+		http.SetCookie(w, sessionCookie)
 		telemetry.Audit(logger, slog.LevelInfo, "browser_login", "validated", slog.String("principal_subject_hash", telemetry.SubjectHash(principal.Subject)))
 		http.Redirect(w, r, tx.ReturnPath, http.StatusSeeOther)
+	})
+	mux.HandleFunc("GET /_oidcgate/user", func(w http.ResponseWriter, r *http.Request) {
+		principal, ok := restoreBrowserSession(w, r, browserSessions, cfg.Session.CookieName)
+		if !ok {
+			apierror.WriteJSON(w, http.StatusUnauthorized, apierror.Error{Code: apierror.CodeAuthenticationRequired, Message: "A valid browser session is required."})
+			return
+		}
+		policy := authz.Policy{RequiredScopes: cfg.Authorization.RequiredScopes, AllowedGroups: cfg.Authorization.AllowedGroups, GroupMatch: authz.GroupMatch(cfg.Authorization.GroupMatch)}
+		if denied := policy.Authorize(principal); denied != nil {
+			apierror.WriteJSON(w, http.StatusForbidden, *denied)
+			telemetry.Audit(logger, slog.LevelWarn, "authorization", "denied", slog.String("auth_method", "browser"), slog.String("error_code", string(denied.Code)), slog.String("principal_subject_hash", telemetry.SubjectHash(principal.Subject)))
+			return
+		}
+		telemetry.Audit(logger, slog.LevelInfo, "authentication", "allowed", slog.String("auth_method", "browser"), slog.String("principal_subject_hash", telemetry.SubjectHash(principal.Subject)))
+		jsonResponse(w, http.StatusOK, map[string]any{"subject": principal.Subject, "issuer": principal.Issuer, "username": principal.Username, "email": principal.Email, "display_name": principal.DisplayName, "groups": principal.Groups, "scopes": principal.Scopes, "auth_time": principal.AuthTime, "expires_at": principal.ExpiresAt, "auth_method": principal.AuthMethod})
+	})
+	mux.HandleFunc("GET /_oidcgate/logout", func(w http.ResponseWriter, r *http.Request) {
+		if browserSessions != nil {
+			http.SetCookie(w, browserSessions.ClearCookie())
+		} else {
+			http.SetCookie(w, clearSessionCookie(cfg.Session.CookieName))
+		}
+		telemetry.Audit(logger, slog.LevelInfo, "browser_logout", "success")
+		http.Redirect(w, r, "/", http.StatusSeeOther)
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		protected.ServeHTTP(w, r)
 	})
 	return requestLog(logger, metrics, mux), nil
+}
+
+func restoreBrowserSession(w http.ResponseWriter, r *http.Request, manager *session.Manager, cookieName string) (authn.Principal, bool) {
+	if manager == nil {
+		return authn.Principal{}, false
+	}
+	cookie, err := r.Cookie(cookieName)
+	if err != nil {
+		return authn.Principal{}, false
+	}
+	principal, err := manager.Load(cookie.Value)
+	if err != nil {
+		http.SetCookie(w, manager.ClearCookie())
+		return authn.Principal{}, false
+	}
+	return principal, true
+}
+
+func clearSessionCookie(name string) *http.Cookie {
+	return &http.Cookie{Name: name, Value: "", Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1, Expires: time.Unix(1, 0).UTC()}
 }
 
 func authenticateAndAuthorize(logger *slog.Logger, metrics *telemetry.Metrics, validator *authn.TokenValidator, policy authz.Policy, next http.Handler) http.Handler {

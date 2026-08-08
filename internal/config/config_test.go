@@ -114,6 +114,8 @@ func TestLoadBrowserLoginDefaultsAndValidation(t *testing.T) {
 		{"insecure external URL", "https://tool.example.test", "http://tool.example.test", "must use HTTPS"},
 		{"missing openid", "[openid, profile]", "[profile]", "must contain openid"},
 		{"bad key", key, "short", "32-byte key"},
+		{"bad previous key", "keys: [" + key + "]", "keys: [" + key + ", short]", "session.keys[1]"},
+		{"excessive lifetime", "session:\n  keys: [" + key + "]", "session:\n  lifetime: 25h\n  keys: [" + key + "]", "24 hours"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := Load(writeConfig(t, strings.Replace(valid, test.old, test.replacement, 1)))

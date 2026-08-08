@@ -15,8 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bdobr/oidcgate/internal/authn"
 	"github.com/bdobr/oidcgate/internal/browserflow"
 	"github.com/bdobr/oidcgate/internal/config"
+	"github.com/bdobr/oidcgate/internal/session"
 	"github.com/bdobr/oidcgate/pkg/protocol"
 )
 
@@ -174,7 +176,7 @@ func TestBrowserLoginInitiation(t *testing.T) {
 	cfg.Server.ExternalURL = "https://tool.example"
 	cfg.OIDC.BrowserClientID = "browser-client"
 	cfg.OIDC.BrowserScopes = []string{"openid", "profile"}
-	cfg.Session = config.Session{Keys: []string{base64.StdEncoding.EncodeToString(make([]byte, 32))}, CookieName: "__Host-oidcgate", LoginTransactionLifetime: 5 * time.Minute, MaxLoginTransactions: 100}
+	cfg.Session = config.Session{Keys: []string{base64.StdEncoding.EncodeToString(make([]byte, 32))}, CookieName: "__Host-oidcgate", Lifetime: 8 * time.Hour, LoginTransactionLifetime: 5 * time.Minute, MaxLoginTransactions: 100}
 	h, err := New(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), provider.Client())
 	if err != nil {
 		t.Fatal(err)
@@ -235,7 +237,7 @@ func TestBrowserCallbackExchangeIntegration(t *testing.T) {
 	cfg.OIDC.BrowserClientSecret = "browser-secret"
 	cfg.OIDC.BrowserScopes = []string{"openid", "oidcgate.access"}
 	cfg.Authorization.AllowedGroups = []string{"engineering"}
-	cfg.Session = config.Session{Keys: []string{base64.StdEncoding.EncodeToString(make([]byte, 32))}, CookieName: "__Host-oidcgate", LoginTransactionLifetime: 5 * time.Minute, MaxLoginTransactions: 100}
+	cfg.Session = config.Session{Keys: []string{base64.StdEncoding.EncodeToString(make([]byte, 32))}, CookieName: "__Host-oidcgate", Lifetime: 8 * time.Hour, LoginTransactionLifetime: 5 * time.Minute, MaxLoginTransactions: 100}
 	h, err := New(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), provider.Client())
 	if err != nil {
 		t.Fatal(err)
@@ -253,9 +255,39 @@ func TestBrowserCallbackExchangeIntegration(t *testing.T) {
 	if callback.Code != http.StatusSeeOther || callback.Header().Get("Location") != "/reports?page=2" {
 		t.Fatalf("callback=%d location=%q body=%s", callback.Code, callback.Header().Get("Location"), callback.Body.String())
 	}
-	cleared := callback.Result().Cookies()
-	if len(cleared) != 1 || cleared[0].MaxAge != -1 || cleared[0].Name != "__Host-oidcgate-login" {
-		t.Fatalf("clearing cookies=%+v", cleared)
+	callbackCookies := callback.Result().Cookies()
+	if len(callbackCookies) != 2 || callbackCookies[0].MaxAge != -1 || callbackCookies[0].Name != "__Host-oidcgate-login" || callbackCookies[1].Name != "__Host-oidcgate" || !callbackCookies[1].Secure || !callbackCookies[1].HttpOnly || callbackCookies[1].Domain != "" || strings.Contains(callbackCookies[1].Value, "browser-user") || strings.Contains(callbackCookies[1].Value, "opaque-access-token") {
+		t.Fatalf("callback cookies=%+v", callbackCookies)
+	}
+	userRequest := httptest.NewRequest(http.MethodGet, "https://tool.example/_oidcgate/user", nil)
+	userRequest.AddCookie(callbackCookies[1])
+	user := httptest.NewRecorder()
+	h.ServeHTTP(user, userRequest)
+	if user.Code != http.StatusOK || !strings.Contains(user.Body.String(), `"subject":"browser-user"`) || !strings.Contains(user.Body.String(), `"auth_method":"browser"`) {
+		t.Fatalf("user=%d %s", user.Code, user.Body.String())
+	}
+	testSessions, err := session.New(session.Options{Keys: cfg.Session.Keys, CookieName: cfg.Session.CookieName, Lifetime: cfg.Session.Lifetime, MaxListItems: cfg.OIDC.MaxListItems, MaxValueSize: cfg.OIDC.MaxClaimValueSize})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deniedCookie, err := testSessions.NewCookie(authn.Principal{Subject: "browser-user", Issuer: provider.URL, Groups: []string{"finance"}, Scopes: []string{"openid", "oidcgate.access"}, ExpiresAt: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deniedRequest := httptest.NewRequest(http.MethodGet, "https://tool.example/_oidcgate/user", nil)
+	deniedRequest.AddCookie(deniedCookie)
+	denied := httptest.NewRecorder()
+	h.ServeHTTP(denied, deniedRequest)
+	if denied.Code != http.StatusForbidden || !strings.Contains(denied.Body.String(), "group_not_allowed") {
+		t.Fatalf("restored authorization=%d %s", denied.Code, denied.Body.String())
+	}
+	logoutRequest := httptest.NewRequest(http.MethodGet, "https://tool.example/_oidcgate/logout", nil)
+	logoutRequest.AddCookie(callbackCookies[1])
+	logout := httptest.NewRecorder()
+	h.ServeHTTP(logout, logoutRequest)
+	logoutCookies := logout.Result().Cookies()
+	if logout.Code != http.StatusSeeOther || logout.Header().Get("Location") != "/" || len(logoutCookies) != 1 || logoutCookies[0].Name != "__Host-oidcgate" || logoutCookies[0].MaxAge != -1 || !logoutCookies[0].Secure || !logoutCookies[0].HttpOnly || logoutCookies[0].Domain != "" {
+		t.Fatalf("logout=%d headers=%v cookies=%+v", logout.Code, logout.Header(), logoutCookies)
 	}
 	replay := httptest.NewRecorder()
 	h.ServeHTTP(replay, callbackRequest)

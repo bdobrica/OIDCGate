@@ -1510,10 +1510,10 @@ Candidate deliverables:
 - [x] Exchange authorization code.
 - [x] Validate ID token for the client authentication result.
 - [x] Validate/retain the access token as required.
-- [ ] Implement session encryption.
-- [ ] Add secure cookie handling.
+- [x] Implement session encryption.
+- [x] Add secure cookie handling.
 - [x] Implement redirect-path validator.
-- [ ] Add logout.
+- [x] Add logout.
 - [ ] Add HTML versus JSON unauthenticated response selection.
 - [x] Test replay, tampering, expiry, and open redirects.
 
