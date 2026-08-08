@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/bdobr/oidcgate/internal/config"
 	"github.com/bdobr/oidcgate/internal/server"
@@ -26,12 +28,16 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: oidcgate <serve|validate-config|version>")
+		return errors.New("usage: oidcgate <serve|validate-config|healthcheck|version>")
 	}
 	switch args[0] {
 	case "version":
 		fmt.Println(version)
 		return nil
+	case "healthcheck":
+		return healthcheck(os.Getenv("OIDCGATE_HEALTHCHECK_URL"), &http.Client{
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
+		})
 	case "serve", "validate-config":
 		flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 		path := flags.String("config", "oidcgate.yaml", "configuration file")
@@ -50,6 +56,31 @@ func run(args []string) error {
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}
+}
+
+func healthcheck(rawURL string, client *http.Client) error {
+	if rawURL == "" {
+		rawURL = "http://127.0.0.1:4180/_oidcgate/health/live"
+	}
+	endpoint, err := url.Parse(rawURL)
+	if err != nil || endpoint.Scheme != "http" || endpoint.Host == "" || endpoint.User != nil {
+		return errors.New("health check URL must be an absolute HTTP URL without user information")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
+	if err != nil {
+		return fmt.Errorf("create health check request: %w", err)
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return fmt.Errorf("health check request: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		return fmt.Errorf("health check returned HTTP %d", response.StatusCode)
+	}
+	return nil
 }
 
 func serve(cfg config.Config) error {

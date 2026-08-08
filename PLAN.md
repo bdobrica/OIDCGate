@@ -1402,11 +1402,17 @@ Exit criteria:
 
 ## Milestone 4: Kubernetes packaging and operations
 
+Current status: container packaging is complete. The multi-stage OCI build emits
+a static, version-stamped server in a minimal `scratch` image, runs as a numeric
+non-root user, supports a read-only root filesystem, includes a shell-free
+liveness check, and can reproducibly target Linux amd64 and arm64. Kubernetes
+manifests, policy examples, and Helm packaging remain outstanding.
+
 Deliverables:
 
-- Minimal container images.
-- Non-root execution.
-- Read-only root filesystem support.
+- [x] Minimal container images.
+- [x] Non-root execution.
+- [x] Read-only root filesystem support.
 - Kubernetes example manifests.
 - NetworkPolicy example.
 - Helm chart.

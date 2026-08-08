@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -24,6 +25,46 @@ func TestHTTPServerUsesStreamingSafeLimitsAndTimeouts(t *testing.T) {
 	}
 	if server.ReadTimeout != 0 || server.WriteTimeout != 0 {
 		t.Fatalf("streaming-breaking whole-request timeouts configured: read=%s write=%s", server.ReadTimeout, server.WriteTimeout)
+	}
+}
+
+func TestHealthcheck(t *testing.T) {
+	tests := []struct {
+		name    string
+		status  int
+		wantErr bool
+	}{
+		{name: "live", status: http.StatusNoContent},
+		{name: "redirect rejected", status: http.StatusFound, wantErr: true},
+		{name: "unhealthy", status: http.StatusServiceUnavailable, wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+				if request.URL.String() != "http://127.0.0.1/live" {
+					t.Fatalf("URL=%q", request.URL)
+				}
+				return &http.Response{StatusCode: test.status, Body: io.NopCloser(strings.NewReader(""))}, nil
+			})}
+			err := healthcheck("http://127.0.0.1/live", client)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("healthcheck() error=%v, wantErr=%v", err, test.wantErr)
+			}
+		})
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (function roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return function(request)
+}
+
+func TestHealthcheckRejectsUnsafeURL(t *testing.T) {
+	for _, rawURL := range []string{"https://gate.example/live", "//gate.example/live", "http://user@gate.example/live", "://"} {
+		if err := healthcheck(rawURL, http.DefaultClient); err == nil {
+			t.Fatalf("healthcheck(%q) succeeded", rawURL)
+		}
 	}
 }
 

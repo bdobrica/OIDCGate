@@ -776,6 +776,46 @@ Validate a configuration without starting the server:
 go run ./cmd/oidcgate validate-config --config oidcgate.example.yaml
 ```
 
+### Container image
+
+The root [`Dockerfile`](./Dockerfile) produces a minimal `scratch` image containing
+only the statically linked server binary and the system CA bundle. It runs as
+numeric user and group `65532:65532`, writes no runtime files, and supports a
+read-only root filesystem. Mount the configuration read-only at
+`/etc/oidcgate/oidcgate.yaml`.
+
+Build a local image with explicit, reproducible release metadata:
+
+```console
+make image VERSION=0.1.0 \
+  SOURCE_DATE_EPOCH=1786147200 \
+  CREATED=2026-08-08T00:00:00Z
+docker run --read-only --init --stop-timeout 20 \
+  --mount type=bind,src="$PWD/oidcgate.yaml",dst=/etc/oidcgate/oidcgate.yaml,readonly \
+  -p 4180:4180 oidcgate:0.1.0
+```
+
+The image reports the supplied version through `oidcgate version` and OCI image
+labels. Its shell-free health check calls the liveness endpoint with a
+three-second timeout. If `server.listen_address` does not use port 4180, set
+`OIDCGATE_HEALTHCHECK_URL` to the corresponding loopback liveness URL. Readiness
+remains the correct orchestration traffic gate because it reflects OIDC discovery
+and JWKS availability; liveness intentionally checks only the process.
+
+Build both release architectures without loading or publishing them:
+
+```console
+make image-multiarch VERSION=0.1.0 \
+  SOURCE_DATE_EPOCH=1786147200 \
+  CREATED=2026-08-08T00:00:00Z
+```
+
+The build uses `linux/amd64` and `linux/arm64`, disables CGO and VCS stamping,
+removes host paths and the Go build ID, and normalizes the binary timestamp.
+The packaging targets disable BuildKit's time-varying provenance envelope so
+identical inputs yield the same image manifest. Publishing and signed
+provenance are deliberately left to the later signed-release step.
+
 ### Prerequisites
 
 The supported development toolchain is pinned in [`.go-version`](./.go-version)
