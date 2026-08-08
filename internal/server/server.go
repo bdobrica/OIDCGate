@@ -56,6 +56,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 	})
 	upstream := observeUpstream(logger, metrics, rawUpstream)
 	upstream = gateproxy.LimitRequestBody(upstream, cfg.Upstream.MaxRequestBodyBytes)
+	policies := authorizationRouter(cfg.Authorization)
 	discoveryReady := cfg.Development.AllowUnauthenticated
 	discoveryReason := ""
 	var keyCache *jwks.Cache
@@ -160,11 +161,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 	}
 	protected := http.Handler(upstream)
 	if !cfg.Development.AllowUnauthenticated {
-		protected = authenticateAndAuthorize(logger, metrics, validator, authz.Policy{
-			RequiredScopes: cfg.Authorization.RequiredScopes,
-			AllowedGroups:  cfg.Authorization.AllowedGroups,
-			GroupMatch:     authz.GroupMatch(cfg.Authorization.GroupMatch),
-		}, browserSessions, browserLogin, cfg.Session.CookieName, upstream)
+		protected = authenticateAndAuthorize(logger, metrics, validator, policies, browserSessions, browserLogin, cfg.Session.CookieName, upstream)
 	}
 	mux := http.NewServeMux()
 	loginLimiter := ratelimit.New(cfg.Session.LoginRateLimit, cfg.Session.LoginRateWindow, cfg.Session.MaxLoginRateClients, nil)
@@ -231,10 +228,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 			telemetry.Audit(logger, slog.LevelWarn, "browser_login", "denied", slog.String("error_code", "invalid_id_token"))
 			return
 		}
-		policy := authz.Policy{RequiredScopes: cfg.Authorization.RequiredScopes, AllowedGroups: cfg.Authorization.AllowedGroups, GroupMatch: authz.GroupMatch(cfg.Authorization.GroupMatch)}
+		returnURL, _ := url.Parse(tx.ReturnPath)
+		policy, policyName := policies.Select(returnURL.EscapedPath(), tx.Method)
 		if denied := policy.Authorize(principal); denied != nil {
 			apierror.WriteJSON(w, http.StatusForbidden, *denied)
-			telemetry.Audit(logger, slog.LevelWarn, "browser_login", "denied", slog.String("error_code", string(denied.Code)), slog.String("principal_subject_hash", telemetry.SubjectHash(principal.Subject)))
+			telemetry.Audit(logger, slog.LevelWarn, "browser_login", "denied", slog.String("error_code", string(denied.Code)), slog.String("principal_subject_hash", telemetry.SubjectHash(principal.Subject)), slog.String("policy_name", policyName))
 			return
 		}
 		sessionCookie, sessionErr := browserSessions.NewCookie(principal)
@@ -253,10 +251,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 			apierror.WriteJSON(w, http.StatusUnauthorized, apierror.Error{Code: apierror.CodeAuthenticationRequired, Message: "A valid browser session is required."})
 			return
 		}
-		policy := authz.Policy{RequiredScopes: cfg.Authorization.RequiredScopes, AllowedGroups: cfg.Authorization.AllowedGroups, GroupMatch: authz.GroupMatch(cfg.Authorization.GroupMatch)}
+		policy, policyName := policies.Select("/_oidcgate/user", r.Method)
 		if denied := policy.Authorize(principal); denied != nil {
 			apierror.WriteJSON(w, http.StatusForbidden, *denied)
-			telemetry.Audit(logger, slog.LevelWarn, "authorization", "denied", slog.String("auth_method", "browser"), slog.String("error_code", string(denied.Code)), slog.String("principal_subject_hash", telemetry.SubjectHash(principal.Subject)))
+			telemetry.Audit(logger, slog.LevelWarn, "authorization", "denied", slog.String("auth_method", "browser"), slog.String("error_code", string(denied.Code)), slog.String("principal_subject_hash", telemetry.SubjectHash(principal.Subject)), slog.String("policy_name", policyName))
 			return
 		}
 		telemetry.Audit(logger, slog.LevelInfo, "authentication", "allowed", slog.String("auth_method", "browser"), slog.String("principal_subject_hash", telemetry.SubjectHash(principal.Subject)))
@@ -302,7 +300,7 @@ func clearSessionCookie(name string) *http.Cookie {
 	return &http.Cookie{Name: name, Value: "", Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1, Expires: time.Unix(1, 0).UTC()}
 }
 
-func authenticateAndAuthorize(logger *slog.Logger, metrics *telemetry.Metrics, validator *authn.TokenValidator, policy authz.Policy, sessions *session.Manager, login *browserflow.Manager, cookieName string, next http.Handler) http.Handler {
+func authenticateAndAuthorize(logger *slog.Logger, metrics *telemetry.Metrics, validator *authn.TokenValidator, policies authz.Router, sessions *session.Manager, login *browserflow.Manager, cookieName string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, present, publicErr := authn.ParseBearer(r.Header)
 		if publicErr != nil {
@@ -314,7 +312,7 @@ func authenticateAndAuthorize(logger *slog.Logger, metrics *telemetry.Metrics, v
 		}
 		if !present {
 			if principal, ok := restoreBrowserSession(w, r, sessions, cookieName); ok {
-				authorizeAndProxy(w, r, logger, metrics, policy, principal, next)
+				authorizeAndProxy(w, r, logger, metrics, policies, principal, next)
 				return
 			}
 			publicErr = &apierror.Error{Code: apierror.CodeAuthenticationRequired, Message: "Authenticate in a browser or send a valid bearer access token."}
@@ -363,23 +361,39 @@ func authenticateAndAuthorize(logger *slog.Logger, metrics *telemetry.Metrics, v
 			return
 		}
 		metrics.TokenValidation("valid", "none")
-		authorizeAndProxy(w, r, logger, metrics, policy, principal, next)
+		authorizeAndProxy(w, r, logger, metrics, policies, principal, next)
 	})
 }
 
-func authorizeAndProxy(w http.ResponseWriter, r *http.Request, logger *slog.Logger, metrics *telemetry.Metrics, policy authz.Policy, principal authn.Principal, next http.Handler) {
+func authorizeAndProxy(w http.ResponseWriter, r *http.Request, logger *slog.Logger, metrics *telemetry.Metrics, policies authz.Router, principal authn.Principal, next http.Handler) {
 	metrics.Authentication(principal.AuthMethod, "allowed")
 	subjectHash := telemetry.SubjectHash(principal.Subject)
 	telemetry.Audit(logger, slog.LevelInfo, "authentication", "allowed", slog.String("auth_method", principal.AuthMethod), slog.String("principal_subject_hash", subjectHash), slog.String("issuer", principal.Issuer))
+	policy, policyName := policies.Select(r.URL.EscapedPath(), r.Method)
 	if denied := policy.Authorize(principal); denied != nil {
 		metrics.Authorization("denied", string(denied.Code))
 		apierror.WriteJSON(w, http.StatusForbidden, *denied)
-		telemetry.Audit(logger, slog.LevelWarn, "authorization", "denied", slog.String("auth_method", principal.AuthMethod), slog.String("error_code", string(denied.Code)), slog.String("principal_subject_hash", subjectHash), slog.String("policy_name", "global"))
+		telemetry.Audit(logger, slog.LevelWarn, "authorization", "denied", slog.String("auth_method", principal.AuthMethod), slog.String("error_code", string(denied.Code)), slog.String("principal_subject_hash", subjectHash), slog.String("policy_name", policyName))
 		return
 	}
 	metrics.Authorization("allowed", "none")
-	telemetry.Audit(logger, slog.LevelInfo, "authorization", "allowed", slog.String("auth_method", principal.AuthMethod), slog.String("principal_subject_hash", subjectHash), slog.String("policy_name", "global"))
+	telemetry.Audit(logger, slog.LevelInfo, "authorization", "allowed", slog.String("auth_method", principal.AuthMethod), slog.String("principal_subject_hash", subjectHash), slog.String("policy_name", policyName))
 	next.ServeHTTP(w, r.WithContext(authn.WithPrincipal(r.Context(), principal)))
+}
+
+func authorizationRouter(cfg config.Authorization) authz.Router {
+	toPolicy := func(policy config.Policy) authz.Policy {
+		return authz.Policy{RequiredScopes: policy.RequiredScopes, AllowedGroups: policy.AllowedGroups, GroupMatch: authz.GroupMatch(policy.GroupMatch)}
+	}
+	defaultPolicy := cfg.Default
+	if len(defaultPolicy.RequiredScopes) == 0 && len(defaultPolicy.AllowedGroups) == 0 && defaultPolicy.GroupMatch == "" {
+		defaultPolicy = config.Policy{RequiredScopes: cfg.RequiredScopes, AllowedGroups: cfg.AllowedGroups, GroupMatch: cfg.GroupMatch}
+	}
+	router := authz.Router{Default: toPolicy(defaultPolicy), Routes: make([]authz.RoutePolicy, 0, len(cfg.Routes))}
+	for _, route := range cfg.Routes {
+		router.Routes = append(router.Routes, authz.RoutePolicy{PathPrefix: route.PathPrefix, Methods: route.Methods, Policy: toPolicy(route.Policy)})
+	}
+	return router
 }
 
 func prefersHTMLNavigation(r *http.Request) bool {

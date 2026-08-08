@@ -567,7 +567,7 @@ Semantics:
 
 ### 8.2 Route-specific policy
 
-Phase two:
+Implemented after the MVP baseline:
 
 ```yaml
 authorization:
@@ -1459,7 +1459,7 @@ Exit criteria:
 
 Candidate deliverables:
 
-- Route-specific authorization.
+- [x] Route-specific authorization.
 - Config reload.
 - Optional introspection.
 - Multi-replica server-side sessions.
@@ -1584,7 +1584,7 @@ Candidate deliverables:
 
 ### P2: Enhancements
 
-- [ ] Route-specific authorization.
+- [x] Route-specific authorization.
 - [ ] Introspection mode.
 - [ ] Server-side shared sessions.
 - [ ] Multiple providers.

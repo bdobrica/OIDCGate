@@ -79,6 +79,22 @@ type Authorization struct {
 	AllowedGroups  []string `yaml:"allowed_groups"`
 	GroupClaim     string   `yaml:"group_claim"`
 	GroupMatch     string   `yaml:"group_match"`
+	Default        Policy   `yaml:"default"`
+	Routes         []Route  `yaml:"routes"`
+}
+
+// Policy contains the allow rules shared by the default and route policies.
+type Policy struct {
+	RequiredScopes []string `yaml:"required_scopes"`
+	AllowedGroups  []string `yaml:"allowed_groups"`
+	GroupMatch     string   `yaml:"group_match"`
+}
+
+// Route applies Policy to matching request paths and, when non-empty, methods.
+type Route struct {
+	PathPrefix string   `yaml:"path_prefix"`
+	Methods    []string `yaml:"methods"`
+	Policy     `yaml:",inline"`
 }
 
 type Headers struct {
@@ -124,7 +140,7 @@ func defaults() Config {
 			MaxClaimValueSize:        4 << 10,
 			MaxListItems:             100,
 		},
-		Authorization: Authorization{GroupClaim: "groups", GroupMatch: "any"},
+		Authorization: Authorization{GroupClaim: "groups"},
 		Headers:       Headers{Subject: "X-OIDCGate-Subject", User: "X-OIDCGate-User", Email: "X-OIDCGate-Email", Groups: "X-OIDCGate-Groups", AuthMethod: "X-OIDCGate-Auth-Method"},
 		Session:       Session{CookieName: "__Host-oidcgate", Lifetime: 8 * time.Hour, LoginTransactionLifetime: 5 * time.Minute, MaxLoginTransactions: 10000, LoginRateLimit: 20, LoginRateWindow: time.Minute, MaxLoginRateClients: 10000},
 	}
@@ -223,8 +239,34 @@ func (c Config) Validate() error {
 	if c.Session.CookieName == "" || !strings.HasPrefix(c.Session.CookieName, "__Host-") {
 		problems = append(problems, errors.New("session.cookie_name must use the __Host- prefix"))
 	}
-	if c.Authorization.GroupMatch != "" && c.Authorization.GroupMatch != "any" && c.Authorization.GroupMatch != "all" {
-		problems = append(problems, errors.New("authorization.group_match must be any or all"))
+	legacyPolicy := Policy{RequiredScopes: c.Authorization.RequiredScopes, AllowedGroups: c.Authorization.AllowedGroups, GroupMatch: c.Authorization.GroupMatch}
+	if policyConfigured(legacyPolicy) && policyConfigured(c.Authorization.Default) {
+		problems = append(problems, errors.New("authorization legacy policy fields and authorization.default must not be configured together"))
+	}
+	validatePolicy := func(name string, policy Policy) {
+		if policy.GroupMatch != "" && policy.GroupMatch != "any" && policy.GroupMatch != "all" {
+			problems = append(problems, fmt.Errorf("%s.group_match must be any or all", name))
+		}
+	}
+	validatePolicy("authorization", legacyPolicy)
+	validatePolicy("authorization.default", c.Authorization.Default)
+	for index, route := range c.Authorization.Routes {
+		name := fmt.Sprintf("authorization.routes[%d]", index)
+		validatePolicy(name, route.Policy)
+		if route.PathPrefix == "" || !strings.HasPrefix(route.PathPrefix, "/") || strings.ContainsAny(route.PathPrefix, "?#") {
+			problems = append(problems, fmt.Errorf("%s.path_prefix must start with / and contain no query or fragment", name))
+		}
+		seenMethods := make(map[string]struct{}, len(route.Methods))
+		for _, method := range route.Methods {
+			if method == "" || method != strings.ToUpper(method) || !validHTTPHeaderName(method) {
+				problems = append(problems, fmt.Errorf("%s.methods must contain uppercase HTTP method tokens", name))
+				continue
+			}
+			if _, duplicate := seenMethods[method]; duplicate {
+				problems = append(problems, fmt.Errorf("%s.methods contains duplicate method %q", name, method))
+			}
+			seenMethods[method] = struct{}{}
+		}
 	}
 	identityHeaders := []struct {
 		name  string
@@ -261,6 +303,10 @@ func (c Config) Validate() error {
 		return fmt.Errorf("invalid configuration: %w", errors.Join(problems...))
 	}
 	return nil
+}
+
+func policyConfigured(policy Policy) bool {
+	return len(policy.RequiredScopes) > 0 || len(policy.AllowedGroups) > 0 || policy.GroupMatch != ""
 }
 
 func contains(values []string, wanted string) bool {

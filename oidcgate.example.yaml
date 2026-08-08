@@ -53,7 +53,16 @@ session:
   # keys: [${OIDCGATE_SESSION_KEY_CURRENT}]
 
 authorization:
-  required_scopes: [oidcgate.access]
-  allowed_groups: [engineering, platform]
   group_claim: groups
-  group_match: any
+  default:
+    required_scopes: [oidcgate.access]
+    allowed_groups: [engineering, platform]
+    group_match: any
+  routes:
+    - path_prefix: /admin/
+      methods: [GET, POST, PUT, PATCH, DELETE]
+      required_scopes: [oidcgate.admin]
+      allowed_groups: [platform-admins]
+    - path_prefix: /api/read/
+      methods: [GET]
+      required_scopes: [oidcgate.read]

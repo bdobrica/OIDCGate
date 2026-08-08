@@ -36,10 +36,12 @@ oidcgateConfig:
     deviceScopes: [openid, profile, email, offline_access, oidcgate.access]
     allowedSigningAlgorithms: [RS256]
   authorization:
-    requiredScopes: [oidcgate.access]
-    allowedGroups: [engineering]
     groupClaim: groups
-    groupMatch: any
+    default:
+      requiredScopes: [oidcgate.access]
+      allowedGroups: [engineering]
+      groupMatch: any
+    routes: []
   session:
     loginRateLimit: 20
     loginRateWindow: 1m

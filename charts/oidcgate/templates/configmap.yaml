@@ -42,9 +42,22 @@ data:
       max_login_rate_clients: {{ .Values.oidcgateConfig.session.maxLoginRateClients }}
       keys: [${OIDCGATE_SESSION_KEY_CURRENT}]
     authorization:
-      required_scopes: {{ .Values.oidcgateConfig.authorization.requiredScopes | toJson }}
-      allowed_groups: {{ .Values.oidcgateConfig.authorization.allowedGroups | toJson }}
       group_claim: {{ .Values.oidcgateConfig.authorization.groupClaim | quote }}
-      group_match: {{ .Values.oidcgateConfig.authorization.groupMatch | quote }}
+      default:
+        required_scopes: {{ .Values.oidcgateConfig.authorization.default.requiredScopes | toJson }}
+        allowed_groups: {{ .Values.oidcgateConfig.authorization.default.allowedGroups | toJson }}
+        group_match: {{ .Values.oidcgateConfig.authorization.default.groupMatch | quote }}
+      {{- if .Values.oidcgateConfig.authorization.routes }}
+      routes:
+        {{- range .Values.oidcgateConfig.authorization.routes }}
+        - path_prefix: {{ .pathPrefix | quote }}
+          methods: {{ .methods | toJson }}
+          required_scopes: {{ .requiredScopes | toJson }}
+          allowed_groups: {{ .allowedGroups | toJson }}
+          group_match: {{ .groupMatch | quote }}
+        {{- end }}
+      {{- else }}
+      routes: []
+      {{- end }}
     development:
       allow_unauthenticated: {{ .Values.oidcgateConfig.development.allowUnauthenticated }}

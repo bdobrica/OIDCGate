@@ -29,8 +29,8 @@ development:
 	if cfg.Server.ListenAddress != "0.0.0.0:4180" {
 		t.Fatalf("unexpected default: %q", cfg.Server.ListenAddress)
 	}
-	if cfg.Authorization.GroupMatch != "any" {
-		t.Fatalf("unexpected group match default: %q", cfg.Authorization.GroupMatch)
+	if cfg.Authorization.GroupMatch != "" {
+		t.Fatalf("unexpected explicit group match default: %q", cfg.Authorization.GroupMatch)
 	}
 	if cfg.OIDC.DiscoveryTimeout.String() != "10s" {
 		t.Fatalf("unexpected discovery timeout: %s", cfg.OIDC.DiscoveryTimeout)
@@ -154,6 +154,40 @@ func TestLoadRejectsInvalidGroupMatch(t *testing.T) {
 	_, err := Load(path)
 	if err == nil || !strings.Contains(err.Error(), "authorization.group_match must be any or all") {
 		t.Fatalf("expected group-match error, got %v", err)
+	}
+}
+
+func TestLoadRouteAuthorization(t *testing.T) {
+	base := "server:\n  external_url: https://tool.example.test\nupstream:\n  url: http://127.0.0.1:8080\noidc:\n  issuer: https://issuer.example\n  audience: api://oidcgate\n  device_client_id: device\n  device_scopes: [openid]\n  service_id: service\ndevelopment:\n  allow_unauthenticated: true\n"
+	valid := base + `authorization:
+  group_claim: groups
+  default:
+    required_scopes: [access]
+  routes:
+    - path_prefix: /admin/
+      methods: [GET, POST]
+      required_scopes: [admin]
+`
+	cfg, err := Load(writeConfig(t, valid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Authorization.Routes) != 1 || cfg.Authorization.Routes[0].PathPrefix != "/admin/" || cfg.Authorization.Default.RequiredScopes[0] != "access" {
+		t.Fatalf("route configuration=%+v", cfg.Authorization)
+	}
+	for _, test := range []struct{ name, body, want string }{
+		{"mixed legacy and default", base + "authorization:\n  required_scopes: [old]\n  default:\n    required_scopes: [new]\n", "must not be configured together"},
+		{"relative prefix", strings.Replace(valid, "/admin/", "admin/", 1), "path_prefix"},
+		{"lowercase method", strings.Replace(valid, "[GET, POST]", "[get]", 1), "uppercase HTTP method"},
+		{"duplicate method", strings.Replace(valid, "[GET, POST]", "[GET, GET]", 1), "duplicate method"},
+		{"invalid route match", strings.Replace(valid, "required_scopes: [admin]", "required_scopes: [admin]\n      group_match: some", 1), "routes[0].group_match"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := Load(writeConfig(t, test.body))
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("expected %q, got %v", test.want, err)
+			}
+		})
 	}
 }
 

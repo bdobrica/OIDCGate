@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/bdobr/oidcgate/internal/config"
 )
 
 func TestBearerAuthenticationAndGlobalAuthorizationPipeline(t *testing.T) {
@@ -47,7 +49,14 @@ func TestBearerAuthenticationAndGlobalAuthorizationPipeline(t *testing.T) {
 	defer provider.Close()
 
 	cfg := productionTestConfig(upstream.URL, provider.URL)
-	cfg.Authorization.AllowedGroups = []string{"engineering"}
+	cfg.Authorization.RequiredScopes = nil
+	cfg.Authorization.AllowedGroups = nil
+	cfg.Authorization.Default.RequiredScopes = []string{"oidcgate.access"}
+	cfg.Authorization.Default.AllowedGroups = []string{"engineering"}
+	cfg.Authorization.Routes = []config.Route{
+		{PathPrefix: "/admin/", Methods: []string{"GET", "POST"}, Policy: config.Policy{RequiredScopes: []string{"oidcgate.admin"}, AllowedGroups: []string{"platform-admins"}}},
+		{PathPrefix: "/api/read/", Methods: []string{"GET"}, Policy: config.Policy{RequiredScopes: []string{"oidcgate.read"}}},
+	}
 	var logs bytes.Buffer
 	handler, err := New(context.Background(), cfg, slog.New(slog.NewJSONHandler(&logs, nil)), provider.Client())
 	if err != nil {
@@ -65,11 +74,27 @@ func TestBearerAuthenticationAndGlobalAuthorizationPipeline(t *testing.T) {
 	tests := []struct {
 		name       string
 		token      func() string
+		path       string
+		method     string
 		wantStatus int
 		wantCode   string
+		wantGroup  string
 		reaches    bool
 	}{
-		{name: "valid", token: func() string { return signPipelineToken(t, privateKey, validClaims()) }, wantStatus: http.StatusNoContent, reaches: true},
+		{name: "default route", token: func() string { return signPipelineToken(t, privateKey, validClaims()) }, path: "/private", wantStatus: http.StatusNoContent, reaches: true},
+		{name: "admin route", token: func() string {
+			claims := validClaims()
+			claims["scp"] = []string{"oidcgate.admin"}
+			claims["groups"] = []string{"platform-admins"}
+			return signPipelineToken(t, privateKey, claims)
+		}, path: "/admin/users", wantStatus: http.StatusNoContent, wantGroup: "platform-admins", reaches: true},
+		{name: "admin route denies default principal", token: func() string { return signPipelineToken(t, privateKey, validClaims()) }, path: "/admin/users", wantStatus: http.StatusForbidden, wantCode: "missing_scope"},
+		{name: "read GET route", token: func() string {
+			claims := validClaims()
+			claims["scp"] = []string{"oidcgate.read"}
+			return signPipelineToken(t, privateKey, claims)
+		}, path: "/api/read/items", method: http.MethodGet, wantStatus: http.StatusNoContent, reaches: true},
+		{name: "read POST falls back to default", token: func() string { return signPipelineToken(t, privateKey, validClaims()) }, path: "/api/read/items", method: http.MethodPost, wantStatus: http.StatusNoContent, reaches: true},
 		{name: "malformed bearer", token: func() string { return "not-a-jwt" }, wantStatus: http.StatusUnauthorized, wantCode: "invalid_bearer_token"},
 		{name: "expired", token: func() string {
 			claims := validClaims()
@@ -100,7 +125,14 @@ func TestBearerAuthenticationAndGlobalAuthorizationPipeline(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			before := upstreamRequests.Load()
-			request := httptest.NewRequest(http.MethodGet, "http://gate.test/private", nil)
+			method, path := test.method, test.path
+			if method == "" {
+				method = http.MethodGet
+			}
+			if path == "" {
+				path = "/private"
+			}
+			request := httptest.NewRequest(method, "http://gate.test"+path, nil)
 			request.Header.Set("Authorization", "Bearer "+test.token())
 			request.AddCookie(&http.Cookie{Name: "oidcgate_session", Value: "must-not-be-used"})
 			response := httptest.NewRecorder()
@@ -123,13 +155,17 @@ func TestBearerAuthenticationAndGlobalAuthorizationPipeline(t *testing.T) {
 			}
 			if test.reaches {
 				headers := <-upstreamHeaders
+				wantGroup := test.wantGroup
+				if wantGroup == "" {
+					wantGroup = "engineering"
+				}
 				if headers.Get("Authorization") != "" {
 					t.Fatal("bearer credential reached upstream")
 				}
 				if headers.Get("X-OIDCGate-Subject") != "user-123" ||
 					headers.Get("X-OIDCGate-User") != "ada" ||
 					headers.Get("X-OIDCGate-Email") != "ada@example.test" ||
-					headers.Get("X-OIDCGate-Groups") != "engineering" ||
+					headers.Get("X-OIDCGate-Groups") != wantGroup ||
 					headers.Get("X-OIDCGate-Auth-Method") != "bearer" {
 					t.Fatalf("normalized identity headers=%v", headers)
 				}

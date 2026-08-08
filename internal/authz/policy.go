@@ -3,10 +3,55 @@ package authz
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/bdobr/oidcgate/internal/apierror"
 	"github.com/bdobr/oidcgate/internal/authn"
 )
+
+// RoutePolicy applies a policy to a path prefix and an optional method set.
+type RoutePolicy struct {
+	PathPrefix string
+	Methods    []string
+	Policy     Policy
+}
+
+// Router selects one policy deterministically. The longest matching prefix
+// wins; declaration order breaks equal-length ties. Default is always used
+// when no route matches.
+type Router struct {
+	Default Policy
+	Routes  []RoutePolicy
+}
+
+func (router Router) Select(path, method string) (Policy, string) {
+	selected := -1
+	selectedLength := -1
+	for index, route := range router.Routes {
+		if !strings.HasPrefix(path, route.PathPrefix) || !methodMatches(route.Methods, method) {
+			continue
+		}
+		if len(route.PathPrefix) > selectedLength {
+			selected, selectedLength = index, len(route.PathPrefix)
+		}
+	}
+	if selected < 0 {
+		return router.Default, "default"
+	}
+	return router.Routes[selected].Policy, fmt.Sprintf("route_%d", selected)
+}
+
+func methodMatches(allowed []string, actual string) bool {
+	if len(allowed) == 0 {
+		return true
+	}
+	for _, method := range allowed {
+		if method == actual {
+			return true
+		}
+	}
+	return false
+}
 
 type GroupMatch string
 

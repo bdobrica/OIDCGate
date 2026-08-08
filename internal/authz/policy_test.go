@@ -52,3 +52,33 @@ func TestPolicyValidate(t *testing.T) {
 		t.Fatal("Validate(some) succeeded")
 	}
 }
+
+func TestRouterSelect(t *testing.T) {
+	policy := func(scope string) Policy { return Policy{RequiredScopes: []string{scope}} }
+	router := Router{Default: policy("default"), Routes: []RoutePolicy{
+		{PathPrefix: "/api/", Policy: policy("api")},
+		{PathPrefix: "/api/admin/", Methods: []string{"GET"}, Policy: policy("admin-read")},
+		{PathPrefix: "/api/admin/", Methods: []string{"GET"}, Policy: policy("later-tie")},
+		{PathPrefix: "/api/admin/", Methods: []string{"POST"}, Policy: policy("admin-write")},
+	}}
+	for _, test := range []struct{ path, method, scope, name string }{
+		{path: "/public", method: "GET", scope: "default", name: "default"},
+		{path: "/api/items", method: "DELETE", scope: "api", name: "route_0"},
+		{path: "/api/admin/users", method: "GET", scope: "admin-read", name: "route_1"},
+		{path: "/api/admin/users", method: "POST", scope: "admin-write", name: "route_3"},
+		{path: "/api/admin/users", method: "PATCH", scope: "api", name: "route_0"},
+	} {
+		got, name := router.Select(test.path, test.method)
+		if name != test.name || len(got.RequiredScopes) != 1 || got.RequiredScopes[0] != test.scope {
+			t.Errorf("Select(%q, %q) = %q %+v", test.path, test.method, name, got)
+		}
+	}
+}
+
+func TestRouterEmptySelectedPolicyDenies(t *testing.T) {
+	router := Router{Default: Policy{RequiredScopes: []string{"access"}}, Routes: []RoutePolicy{{PathPrefix: "/admin/"}}}
+	policy, _ := router.Select("/admin/users", "GET")
+	if denied := policy.Authorize(authn.Principal{Scopes: []string{"access"}}); denied == nil {
+		t.Fatal("empty route policy did not deny")
+	}
+}

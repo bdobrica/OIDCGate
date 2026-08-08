@@ -310,18 +310,24 @@ development bypass is enabled.
 
 ## Authorization
 
-The MVP policy model supports required scopes and allowed groups.
+Authorization supports a default policy plus deterministic path/method
+overrides. Every selected policy supports required scopes and allowed groups.
 
 ```yaml
 authorization:
-  required_scopes:
-    - oidcgate.access
-
   group_claim: groups
-  allowed_groups:
-    - engineering
-    - platform
-  group_match: any
+  default:
+    required_scopes: [oidcgate.access]
+    allowed_groups: [engineering, platform]
+    group_match: any
+  routes:
+    - path_prefix: /admin/
+      methods: [GET, POST, PUT, PATCH, DELETE]
+      required_scopes: [oidcgate.admin]
+      allowed_groups: [platform-admins]
+    - path_prefix: /api/read/
+      methods: [GET]
+      required_scopes: [oidcgate.read]
 ```
 
 Expected semantics:
@@ -331,25 +337,15 @@ Expected semantics:
 - Missing configured claims deny access.
 - Matching is case-sensitive by default.
 - Authorization failures return `403 Forbidden`.
+- The longest matching path prefix wins. Declaration order breaks ties.
+- An empty `methods` list matches every method; otherwise matching is exact.
+- If no route matches both path and method, `default` applies.
+- An empty selected policy denies access; route requirements do not inherit
+  from `default`.
 
-Route-specific policies are planned after the global policy path is stable:
-
-```yaml
-authorization:
-  default:
-    required_scopes:
-      - oidcgate.access
-    allowed_groups:
-      - engineering
-
-  routes:
-    - path_prefix: /admin/
-      methods: [GET, POST, PUT, PATCH, DELETE]
-      required_scopes:
-        - oidcgate.admin
-      allowed_groups:
-        - platform-admins
-```
+Existing flat authorization configuration remains supported. See the
+[configuration migration guide](docs/configuration-migration.md) before adding
+routes; flat fields and `default` cannot be mixed.
 
 ## Kubernetes deployment
 
@@ -440,13 +436,12 @@ session:
     - ${OIDCGATE_SESSION_KEY_PREVIOUS}
 
 authorization:
-  required_scopes:
-    - oidcgate.access
   group_claim: groups
-  allowed_groups:
-    - engineering
-    - platform
-  group_match: any
+  default:
+    required_scopes: [oidcgate.access]
+    allowed_groups: [engineering, platform]
+    group_match: any
+  routes: []
 
 headers:
   subject: X-OIDCGate-Subject

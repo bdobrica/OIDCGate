@@ -21,6 +21,12 @@ version. An empty `image.tag` uses `appVersion`; production installations should
 pin both containers by digest. Unknown values are rejected. Configuration
 changes alter the pod-template checksum and trigger a safe rolling update.
 
+Authorization values use `authorization.default` plus an ordered `routes`
+list. Routes are complete policies selected by longest matching path prefix,
+then declaration order, and optionally by exact HTTP method. See the repository
+[migration guide](../../docs/configuration-migration.md) when moving from the
+legacy flat server configuration.
+
 Secrets are not managed by Helm by default, avoiding credentials in release
 history. `secret.create` exists for disposable development environments only.
 See `docs/kubernetes.md` for all operational assumptions, upgrades, rollback,

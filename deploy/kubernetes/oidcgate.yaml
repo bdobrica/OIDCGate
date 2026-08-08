@@ -51,10 +51,12 @@ data:
       keys: [${OIDCGATE_SESSION_KEY_CURRENT}]
 
     authorization:
-      required_scopes: [oidcgate.access]
-      allowed_groups: [engineering]
       group_claim: groups
-      group_match: any
+      default:
+        required_scopes: [oidcgate.access]
+        allowed_groups: [engineering]
+        group_match: any
+      routes: []
 ---
 # This object documents the required keys. Do not commit real values: create or
 # replace it from your secret manager as described in deploy/kubernetes/README.md.
