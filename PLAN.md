@@ -312,18 +312,18 @@ The exact command surface should be validated through an early CLI prototype.
 
 1. The CLI resolves the OIDCGate server profile.
 2. The CLI obtains non-secret public authentication metadata.
-3. The CLI sends a device authorization request to Okta using the configured native-app client ID and scopes.
-4. Okta returns:
+3. [x] The CLI sends a device authorization request to Okta using the configured native-app client ID and scopes.
+4. [x] Okta returns:
    - Device code.
    - User code.
    - Verification URI.
    - Optional complete verification URI.
    - Expiration.
    - Polling interval.
-5. The CLI displays instructions and optionally opens the system browser.
-6. The CLI polls the token endpoint at the required interval.
-7. It handles the standard pending and slow-down responses without aggressive polling.
-8. After authentication, the CLI validates basic token metadata.
+5. [x] The CLI displays instructions and optionally opens the system browser.
+6. [x] The CLI polls the token endpoint at the required interval.
+7. [x] It handles the standard pending and slow-down responses without aggressive polling.
+8. [x] After authentication, the CLI validates basic token metadata.
 9. It stores the access token and optional refresh token in an operating-system credential store.
 10. Requests send the access token directly to OIDCGate in the `Authorization` header.
 
@@ -1521,20 +1521,20 @@ Candidate deliverables:
 
 - [x] Define metadata endpoint schema.
 - [x] Implement service profile discovery.
-- [ ] Implement device authorization request.
-- [ ] Implement polling state machine.
-- [ ] Handle authorization pending.
-- [ ] Handle slow down.
-- [ ] Handle access denied.
-- [ ] Handle expired token/device code.
-- [ ] Add optional browser launch.
+- [x] Implement device authorization request.
+- [x] Implement polling state machine.
+- [x] Handle authorization pending.
+- [x] Handle slow down.
+- [x] Handle access denied.
+- [x] Handle expired token/device code.
+- [x] Add optional browser launch.
 - [ ] Add keyring storage.
 - [ ] Add fallback storage policy.
 - [ ] Implement login/status/logout/token/request.
-- [ ] Add JSON output.
-- [ ] Define and test exit codes.
+- [x] Add JSON output.
+- [x] Define and test exit codes.
 - [ ] Add refresh-token rotation support.
-- [ ] Redact credentials in all output.
+- [x] Redact credentials in all output.
 
 ### P1: Deployment
 

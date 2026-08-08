@@ -536,6 +536,20 @@ The resulting credential-profile key includes the issuer, device client ID,
 audience, normalized scope set, and service ID. It is never keyed by hostname
 alone.
 
+Complete a device authorization flow against the discovered provider:
+
+```console
+oidcgate-cli login --open-browser https://tool.example.internal
+oidcgate-cli login --output json https://tool.example.internal
+```
+
+The CLI honors the provider's polling interval, handles `authorization_pending`
+and `slow_down`, and stops on denial, expiry, cancellation, or provider errors.
+Its text output and newline-delimited JSON events include verification
+instructions and token expiry, but never device codes, access tokens, or refresh
+tokens. This increment deliberately does not persist the returned credentials;
+secure credential storage is the next implementation step.
+
 ## Planned commands
 
 ### Server
@@ -552,7 +566,7 @@ The final binary naming remains an open design decision. The intended command su
 
 ```console
 oidcgate-cli discover <service-url>
-oidcgate login <service-url>
+oidcgate-cli login [--output text|json] [--open-browser] <service-url>
 oidcgate logout <service-url>
 oidcgate status <service-url>
 oidcgate token <service-url>

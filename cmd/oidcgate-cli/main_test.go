@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/bdobr/oidcgate/internal/deviceflow"
 	"github.com/bdobr/oidcgate/internal/serviceprofile"
 	"github.com/bdobr/oidcgate/pkg/protocol"
 )
@@ -44,5 +47,102 @@ func TestDiscoverCommandPrintsNonSecretProfile(t *testing.T) {
 func TestCLIUsage(t *testing.T) {
 	if err := run(context.Background(), nil, http.DefaultClient, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "usage") {
 		t.Fatalf("usage error=%v", err)
+	}
+}
+
+type cliFakeClock struct {
+	now    time.Time
+	sleeps []time.Duration
+}
+
+func (f *cliFakeClock) Now() time.Time { return f.now }
+func (f *cliFakeClock) Sleep(ctx context.Context, delay time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	default:
+		f.sleeps = append(f.sleeps, delay)
+		f.now = f.now.Add(delay)
+		return nil
+	}
+}
+
+func TestLoginTextAndJSONOutputAreRedacted(t *testing.T) {
+	for _, outputMode := range []string{"text", "json"} {
+		t.Run(outputMode, func(t *testing.T) {
+			var provider *httptest.Server
+			tokenPolls := 0
+			provider = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/_oidcgate/config":
+					_ = json.NewEncoder(w).Encode(protocol.ServiceMetadata{Version: 1, Issuer: provider.URL, DeviceClientID: "device-client", Scopes: []string{"openid", "email"}, Audience: "api://gate", TokenTransport: protocol.BearerTokenTransport, ServiceID: "reports"})
+				case "/.well-known/openid-configuration":
+					_ = json.NewEncoder(w).Encode(map[string]string{"issuer": provider.URL, "authorization_endpoint": provider.URL + "/authorize", "token_endpoint": provider.URL + "/token", "device_authorization_endpoint": provider.URL + "/device", "jwks_uri": provider.URL + "/keys"})
+				case "/device":
+					_ = json.NewEncoder(w).Encode(map[string]any{"device_code": "device-secret", "user_code": "ABCD-EFGH", "verification_uri": "https://id.example/activate", "verification_uri_complete": "https://id.example/activate?user_code=ABCD-EFGH", "expires_in": 60, "interval": 2})
+				case "/token":
+					tokenPolls++
+					if tokenPolls == 1 {
+						w.WriteHeader(http.StatusBadRequest)
+						_ = json.NewEncoder(w).Encode(map[string]string{"error": "authorization_pending"})
+						return
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "access-secret", "refresh_token": "refresh-secret", "token_type": "Bearer", "expires_in": 300})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer provider.Close()
+
+			clock := &cliFakeClock{now: time.Date(2026, 8, 8, 12, 0, 0, 0, time.UTC)}
+			var output bytes.Buffer
+			var opened string
+			err := runWithDependencies(context.Background(), []string{"login", "--output", outputMode, "--open-browser", provider.URL}, provider.Client(), &output, clock, func(_ context.Context, target string) error {
+				opened = target
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if opened != "https://id.example/activate?user_code=ABCD-EFGH" || tokenPolls != 2 {
+				t.Fatalf("opened=%q polls=%d", opened, tokenPolls)
+			}
+			for _, secret := range []string{"device-secret", "access-secret", "refresh-secret"} {
+				if strings.Contains(output.String(), secret) {
+					t.Fatalf("output leaked %q: %s", secret, output.String())
+				}
+			}
+			if outputMode == "json" {
+				decoder := json.NewDecoder(bytes.NewReader(output.Bytes()))
+				var pending, authenticated map[string]any
+				if err := decoder.Decode(&pending); err != nil || pending["status"] != "authorization_pending" || pending["user_code"] != "ABCD-EFGH" {
+					t.Fatalf("pending JSON output=%s error=%v", output.String(), err)
+				}
+				if err := decoder.Decode(&authenticated); err != nil || authenticated["status"] != "authenticated" || authenticated["token_type"] != "Bearer" {
+					t.Fatalf("authenticated JSON output=%s error=%v", output.String(), err)
+				}
+			} else if !strings.Contains(output.String(), "Waiting for authentication") || !strings.Contains(output.String(), "Authenticated.") {
+				t.Fatalf("text output=%s", output.String())
+			}
+		})
+	}
+}
+
+func TestExitCodeMapping(t *testing.T) {
+	tests := []struct {
+		err  error
+		want int
+	}{
+		{err: mapFlowError("login", &deviceflow.Error{Kind: deviceflow.ErrorDenied}), want: 4},
+		{err: mapFlowError("login", &deviceflow.Error{Kind: deviceflow.ErrorExpired}), want: 4},
+		{err: mapFlowError("login", &deviceflow.Error{Kind: deviceflow.ErrorUnavailable}), want: 6},
+		{err: mapFlowError("login", context.Canceled), want: 1},
+		{err: errors.New("write failed"), want: 1},
+	}
+	for _, test := range tests {
+		if got := exitCode(test.err); got != test.want {
+			t.Fatalf("exitCode(%v)=%d, want %d", test.err, got, test.want)
+		}
 	}
 }
