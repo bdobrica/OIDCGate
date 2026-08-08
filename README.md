@@ -117,12 +117,12 @@ sequenceDiagram
 
 Expected behavior:
 
-- Unauthenticated browser navigation is redirected to Okta.
+- Unauthenticated `GET` or `HEAD` navigation that explicitly prefers `text/html` is redirected to Okta.
 - OAuth `state`, OIDC `nonce`, and PKCE `S256` are required.
 - Login transactions are short-lived and protected against tampering.
 - Sessions use secure, HTTP-only cookies.
 - The user returns only to a validated relative path on the protected origin.
-- API-like requests can receive a JSON `401` instead of an HTML redirect.
+- Requests that prefer JSON, send no explicit HTML preference, use an unsafe method, or include an `Authorization` header receive a JSON `401` instead of a browser redirect.
 
 Reserved endpoints are expected to live under:
 
@@ -696,7 +696,9 @@ OIDCGate must never log authorization headers, cookies, tokens, authorization co
 
 Browser login initiation is available at `/_oidcgate/login?return_to=/relative/path` when a browser client and session key are configured. OIDCGate accepts only relative return paths, creates a five-minute encrypted transaction cookie, and redirects with fresh `state`, `nonce`, and PKCE S256 values. `/_oidcgate/callback` consumes that transaction once, exchanges the code using PKCE and the configured client authentication, validates the signed ID token and nonce, applies the authorization policy, and creates a short-lived encrypted authorization snapshot before redirecting only to the validated relative path.
 
-The browser session is a versioned AES-256-GCM `__Host-` cookie with `Secure`, `HttpOnly`, `SameSite=Lax`, and `Path=/`; it never contains provider tokens. The first configured 32-byte key encrypts new sessions and all configured keys can decrypt during rotation. Sessions are capped at 24 hours and by the provider identity and cookie-size limits. `GET /_oidcgate/user` returns the restored, reauthorized normalized identity, while `GET /_oidcgate/logout` clears the session and redirects to `/`. Protected application requests begin consuming browser sessions in Step 16.
+The browser session is a versioned AES-256-GCM `__Host-` cookie with `Secure`, `HttpOnly`, `SameSite=Lax`, and `Path=/`; it never contains provider tokens. The first configured 32-byte key encrypts new sessions and all configured keys can decrypt during rotation. Sessions are capped at 24 hours and by the provider identity and cookie-size limits. `GET /_oidcgate/user` returns the restored, reauthorized normalized identity, while `GET /_oidcgate/logout` clears the session and redirects to `/`.
+
+Protected application requests enforce credential precedence strictly: any `Authorization` header is parsed and validated as bearer authentication without falling back to a cookie, then a valid browser session is considered, and only then is unauthenticated behavior selected. Valid session snapshots are reauthorized on every request before trusted identity is sent upstream. Safe HTML navigation starts login and retains only the relative path and query; API-like requests receive the stable JSON error contract. Every path under `/_oidcgate/` is reserved by OIDCGate, including unknown endpoints and unsupported endpoint methods, and can never be proxied upstream. Internal errors expose only minimal HTML or JSON messages without provider or cryptographic details.
 
 ## Development
 

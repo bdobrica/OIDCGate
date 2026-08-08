@@ -1514,7 +1514,7 @@ Candidate deliverables:
 - [x] Add secure cookie handling.
 - [x] Implement redirect-path validator.
 - [x] Add logout.
-- [ ] Add HTML versus JSON unauthenticated response selection.
+- [x] Add HTML versus JSON unauthenticated response selection.
 - [x] Test replay, tampering, expiry, and open redirects.
 
 ### P0: CLI flow

@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -157,7 +159,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 			RequiredScopes: cfg.Authorization.RequiredScopes,
 			AllowedGroups:  cfg.Authorization.AllowedGroups,
 			GroupMatch:     authz.GroupMatch(cfg.Authorization.GroupMatch),
-		}, upstream)
+		}, browserSessions, browserLogin, cfg.Session.CookieName, upstream)
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /_oidcgate/health/live", func(w http.ResponseWriter, _ *http.Request) {
@@ -180,12 +182,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 	mux.Handle("GET /_oidcgate/metrics", metrics.Handler())
 	mux.HandleFunc("GET /_oidcgate/login", func(w http.ResponseWriter, r *http.Request) {
 		if browserLogin == nil {
-			apierror.WriteJSON(w, http.StatusServiceUnavailable, apierror.Error{Code: apierror.CodeOIDCProviderUnavailable, Message: "Browser login is unavailable."})
+			writeNegotiatedError(w, r, http.StatusServiceUnavailable, apierror.Error{Code: apierror.CodeOIDCProviderUnavailable, Message: "Browser login is unavailable."})
 			return
 		}
 		_, cookie, location, beginErr := browserLogin.Begin(r.URL.Query().Get("return_to"), http.MethodGet)
 		if beginErr != nil {
-			apierror.WriteJSON(w, http.StatusBadRequest, apierror.Error{Code: apierror.CodeLoginTransactionInvalid, Message: "The post-login return path is invalid."})
+			writeNegotiatedError(w, r, http.StatusBadRequest, apierror.Error{Code: apierror.CodeLoginTransactionInvalid, Message: "The post-login return path is invalid."})
 			return
 		}
 		http.SetCookie(w, cookie)
@@ -200,20 +202,20 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 		http.SetCookie(w, browserflow.ClearLoginCookie(cfg.Session.CookieName))
 		cookie, cookieErr := r.Cookie(cfg.Session.CookieName + "-login")
 		if cookieErr != nil {
-			writeCallbackError(w, browserflow.ErrInvalidTransaction)
+			writeCallbackError(w, r, browserflow.ErrInvalidTransaction)
 			return
 		}
 		exchangeCtx, cancel := context.WithTimeout(r.Context(), cfg.OIDC.DiscoveryTimeout)
 		tx, tokens, exchangeErr := browserExchange.Complete(exchangeCtx, cookie.Value, r.URL.Query().Get("state"), r.URL.Query().Get("code"), r.URL.Query().Get("error"))
 		cancel()
 		if exchangeErr != nil {
-			writeCallbackError(w, exchangeErr)
+			writeCallbackError(w, r, exchangeErr)
 			telemetry.Audit(logger, slog.LevelWarn, "browser_login", "denied", slog.String("error_code", callbackErrorCode(exchangeErr)))
 			return
 		}
 		principal, validationErr := browserIDTokens.Validate(r.Context(), tokens.IDToken, tx.Nonce, tokens.Scopes)
 		if validationErr != nil {
-			writeCallbackError(w, validationErr)
+			writeCallbackError(w, r, validationErr)
 			telemetry.Audit(logger, slog.LevelWarn, "browser_login", "denied", slog.String("error_code", "invalid_id_token"))
 			return
 		}
@@ -257,6 +259,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 		telemetry.Audit(logger, slog.LevelInfo, "browser_logout", "success")
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	})
+	reservedNotFound := func(w http.ResponseWriter, r *http.Request) {
+		writeNegotiatedError(w, r, http.StatusNotFound, apierror.Error{Code: "not_found", Message: "The requested OIDCGate endpoint does not exist."})
+	}
+	mux.HandleFunc("/_oidcgate", reservedNotFound)
+	mux.HandleFunc("/_oidcgate/", reservedNotFound)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		protected.ServeHTTP(w, r)
 	})
@@ -283,7 +290,7 @@ func clearSessionCookie(name string) *http.Cookie {
 	return &http.Cookie{Name: name, Value: "", Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1, Expires: time.Unix(1, 0).UTC()}
 }
 
-func authenticateAndAuthorize(logger *slog.Logger, metrics *telemetry.Metrics, validator *authn.TokenValidator, policy authz.Policy, next http.Handler) http.Handler {
+func authenticateAndAuthorize(logger *slog.Logger, metrics *telemetry.Metrics, validator *authn.TokenValidator, policy authz.Policy, sessions *session.Manager, login *browserflow.Manager, cookieName string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, present, publicErr := authn.ParseBearer(r.Header)
 		if publicErr != nil {
@@ -294,10 +301,23 @@ func authenticateAndAuthorize(logger *slog.Logger, metrics *telemetry.Metrics, v
 			return
 		}
 		if !present {
-			publicErr = &apierror.Error{Code: apierror.CodeAuthenticationRequired, Message: "Send a valid bearer access token."}
+			if principal, ok := restoreBrowserSession(w, r, sessions, cookieName); ok {
+				authorizeAndProxy(w, r, logger, metrics, policy, principal, next)
+				return
+			}
+			publicErr = &apierror.Error{Code: apierror.CodeAuthenticationRequired, Message: "Authenticate in a browser or send a valid bearer access token."}
 			metrics.Authentication("none", "required")
-			writeAuthenticationError(w, *publicErr)
 			telemetry.Audit(logger, slog.LevelInfo, "authentication", "required", slog.String("auth_method", "none"), slog.String("error_code", string(publicErr.Code)))
+			if login != nil && prefersHTMLNavigation(r) {
+				_, cookie, location, beginErr := login.Begin(r.URL.RequestURI(), r.Method)
+				if beginErr == nil {
+					http.SetCookie(w, cookie)
+					telemetry.Audit(logger, slog.LevelInfo, "browser_login", "initiated")
+					http.Redirect(w, r, location, http.StatusFound)
+					return
+				}
+			}
+			writeAuthenticationError(w, *publicErr)
 			return
 		}
 		if validator == nil {
@@ -330,20 +350,71 @@ func authenticateAndAuthorize(logger *slog.Logger, metrics *telemetry.Metrics, v
 			telemetry.Audit(logger, slog.LevelWarn, "authentication", "denied", slog.String("auth_method", "bearer"), slog.String("error_code", string(code)))
 			return
 		}
-		metrics.Authentication("bearer", "allowed")
 		metrics.TokenValidation("valid", "none")
-		subjectHash := telemetry.SubjectHash(principal.Subject)
-		telemetry.Audit(logger, slog.LevelInfo, "authentication", "allowed", slog.String("auth_method", principal.AuthMethod), slog.String("principal_subject_hash", subjectHash), slog.String("issuer", principal.Issuer))
-		if denied := policy.Authorize(principal); denied != nil {
-			metrics.Authorization("denied", string(denied.Code))
-			apierror.WriteJSON(w, http.StatusForbidden, *denied)
-			telemetry.Audit(logger, slog.LevelWarn, "authorization", "denied", slog.String("error_code", string(denied.Code)), slog.String("principal_subject_hash", subjectHash), slog.String("policy_name", "global"))
-			return
-		}
-		metrics.Authorization("allowed", "none")
-		telemetry.Audit(logger, slog.LevelInfo, "authorization", "allowed", slog.String("principal_subject_hash", subjectHash), slog.String("policy_name", "global"))
-		next.ServeHTTP(w, r.WithContext(authn.WithPrincipal(r.Context(), principal)))
+		authorizeAndProxy(w, r, logger, metrics, policy, principal, next)
 	})
+}
+
+func authorizeAndProxy(w http.ResponseWriter, r *http.Request, logger *slog.Logger, metrics *telemetry.Metrics, policy authz.Policy, principal authn.Principal, next http.Handler) {
+	metrics.Authentication(principal.AuthMethod, "allowed")
+	subjectHash := telemetry.SubjectHash(principal.Subject)
+	telemetry.Audit(logger, slog.LevelInfo, "authentication", "allowed", slog.String("auth_method", principal.AuthMethod), slog.String("principal_subject_hash", subjectHash), slog.String("issuer", principal.Issuer))
+	if denied := policy.Authorize(principal); denied != nil {
+		metrics.Authorization("denied", string(denied.Code))
+		apierror.WriteJSON(w, http.StatusForbidden, *denied)
+		telemetry.Audit(logger, slog.LevelWarn, "authorization", "denied", slog.String("auth_method", principal.AuthMethod), slog.String("error_code", string(denied.Code)), slog.String("principal_subject_hash", subjectHash), slog.String("policy_name", "global"))
+		return
+	}
+	metrics.Authorization("allowed", "none")
+	telemetry.Audit(logger, slog.LevelInfo, "authorization", "allowed", slog.String("auth_method", principal.AuthMethod), slog.String("principal_subject_hash", subjectHash), slog.String("policy_name", "global"))
+	next.ServeHTTP(w, r.WithContext(authn.WithPrincipal(r.Context(), principal)))
+}
+
+func prefersHTMLNavigation(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	htmlQ, jsonQ := mediaQuality(r.Header.Values("Accept"), "text/html"), mediaQuality(r.Header.Values("Accept"), "application/json")
+	return htmlQ > 0 && htmlQ > jsonQ
+}
+
+func mediaQuality(values []string, wanted string) float64 {
+	quality := 0.0
+	for _, value := range values {
+		for _, item := range strings.Split(value, ",") {
+			parts := strings.Split(strings.TrimSpace(item), ";")
+			if !strings.EqualFold(strings.TrimSpace(parts[0]), wanted) {
+				continue
+			}
+			q := 1.0
+			for _, parameter := range parts[1:] {
+				name, raw, ok := strings.Cut(strings.TrimSpace(parameter), "=")
+				if ok && strings.EqualFold(name, "q") {
+					parsed, err := strconv.ParseFloat(raw, 64)
+					if err != nil || parsed < 0 || parsed > 1 {
+						q = 0
+					} else {
+						q = parsed
+					}
+				}
+			}
+			if q > quality {
+				quality = q
+			}
+		}
+	}
+	return quality
+}
+
+func writeNegotiatedError(w http.ResponseWriter, r *http.Request, status int, public apierror.Error) {
+	if !prefersHTMLNavigation(r) {
+		apierror.WriteJSON(w, status, public)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_, _ = fmt.Fprintf(w, "<!doctype html><html><head><meta charset=\"utf-8\"><title>OIDCGate</title></head><body><main><h1>%s</h1><p>%s</p></main></body></html>", http.StatusText(status), public.Message)
 }
 
 func writeAuthenticationError(w http.ResponseWriter, publicErr apierror.Error) {
@@ -355,7 +426,7 @@ func writeAuthenticationError(w http.ResponseWriter, publicErr apierror.Error) {
 	apierror.WriteJSON(w, http.StatusUnauthorized, publicErr)
 }
 
-func writeCallbackError(w http.ResponseWriter, err error) {
+func writeCallbackError(w http.ResponseWriter, r *http.Request, err error) {
 	public := apierror.Error{Code: apierror.CodeLoginTransactionInvalid, Message: "The browser login callback is invalid or has already been used."}
 	status := http.StatusBadRequest
 	var validationErr *authn.ValidationError
@@ -370,7 +441,7 @@ func writeCallbackError(w http.ResponseWriter, err error) {
 		status = http.StatusServiceUnavailable
 		public = apierror.Error{Code: apierror.CodeOIDCProviderUnavailable, Message: "The identity provider is temporarily unavailable."}
 	}
-	apierror.WriteJSON(w, status, public)
+	writeNegotiatedError(w, r, status, public)
 }
 
 func callbackErrorCode(err error) string {

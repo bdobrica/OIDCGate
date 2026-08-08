@@ -57,6 +57,41 @@ func TestProtectedByDefault(t *testing.T) {
 	}
 }
 
+func TestReservedInternalPrefixNeverReachesUpstream(t *testing.T) {
+	var upstreamRequests int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamRequests++
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	defer upstream.Close()
+	h := newTestHandler(t, upstream.URL, true)
+
+	for _, tt := range []struct {
+		name, method, path, accept, contentType string
+	}{
+		{name: "prefix root", method: http.MethodGet, path: "/_oidcgate", accept: "application/json", contentType: "application/json"},
+		{name: "unknown json", method: http.MethodGet, path: "/_oidcgate/does-not-exist", accept: "application/json", contentType: "application/json"},
+		{name: "unknown html", method: http.MethodGet, path: "/_oidcgate/does-not-exist", accept: "text/html", contentType: "text/html; charset=utf-8"},
+		{name: "wrong endpoint method", method: http.MethodPost, path: "/_oidcgate/logout", accept: "text/html", contentType: "application/json"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest(tt.method, "http://gate.test"+tt.path, nil)
+			r.Header.Set("Accept", tt.accept)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
+				t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+			}
+			if got := w.Header().Get("Content-Type"); got != tt.contentType {
+				t.Fatalf("content-type=%q", got)
+			}
+		})
+	}
+	if upstreamRequests != 0 {
+		t.Fatalf("reserved requests reached upstream %d times", upstreamRequests)
+	}
+}
+
 func TestProductionModeIsNotReadyUntilAuthenticationIsInitialized(t *testing.T) {
 	h := newTestHandler(t, "http://127.0.0.1:1", false)
 	w := httptest.NewRecorder()
@@ -231,7 +266,11 @@ func TestBrowserCallbackExchangeIntegration(t *testing.T) {
 		}
 	}))
 	defer provider.Close()
-	cfg := productionTestConfig("http://127.0.0.1:1", provider.URL)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"subject": r.Header.Get("X-OIDCGate-Subject"), "auth_method": r.Header.Get("X-OIDCGate-Auth-Method"), "path": r.URL.RequestURI()})
+	}))
+	defer upstream.Close()
+	cfg := productionTestConfig(upstream.URL, provider.URL)
 	cfg.Server.ExternalURL = "https://tool.example"
 	cfg.OIDC.BrowserClientID = "browser-client"
 	cfg.OIDC.BrowserClientSecret = "browser-secret"
@@ -265,6 +304,49 @@ func TestBrowserCallbackExchangeIntegration(t *testing.T) {
 	h.ServeHTTP(user, userRequest)
 	if user.Code != http.StatusOK || !strings.Contains(user.Body.String(), `"subject":"browser-user"`) || !strings.Contains(user.Body.String(), `"auth_method":"browser"`) {
 		t.Fatalf("user=%d %s", user.Code, user.Body.String())
+	}
+	protectedRequest := httptest.NewRequest(http.MethodGet, "https://tool.example/reports?page=2", nil)
+	protectedRequest.AddCookie(callbackCookies[1])
+	protected := httptest.NewRecorder()
+	h.ServeHTTP(protected, protectedRequest)
+	if protected.Code != http.StatusOK || !strings.Contains(protected.Body.String(), `"subject":"browser-user"`) || !strings.Contains(protected.Body.String(), `"auth_method":"browser"`) || !strings.Contains(protected.Body.String(), `"path":"/reports?page=2"`) {
+		t.Fatalf("protected=%d %s", protected.Code, protected.Body.String())
+	}
+
+	for _, tt := range []struct {
+		name, method, accept string
+		wantStatus           int
+		wantType             string
+	}{
+		{name: "html navigation", method: http.MethodGet, accept: "text/html", wantStatus: http.StatusFound, wantType: "text/html; charset=utf-8"},
+		{name: "html preferred", method: http.MethodGet, accept: "application/json;q=0.5, text/html;q=0.9", wantStatus: http.StatusFound, wantType: "text/html; charset=utf-8"},
+		{name: "json preferred", method: http.MethodGet, accept: "text/html;q=0.5, application/json", wantStatus: http.StatusUnauthorized, wantType: "application/json"},
+		{name: "wildcard", method: http.MethodGet, accept: "*/*", wantStatus: http.StatusUnauthorized, wantType: "application/json"},
+		{name: "no accept", method: http.MethodGet, wantStatus: http.StatusUnauthorized, wantType: "application/json"},
+		{name: "unsafe method", method: http.MethodPost, accept: "text/html", wantStatus: http.StatusUnauthorized, wantType: "application/json"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest(tt.method, "https://tool.example/private?next=1", nil)
+			r.Header.Set("Accept", tt.accept)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != tt.wantStatus || w.Header().Get("Content-Type") != tt.wantType {
+				t.Fatalf("response=%d type=%q location=%q body=%s", w.Code, w.Header().Get("Content-Type"), w.Header().Get("Location"), w.Body.String())
+			}
+			if tt.wantStatus == http.StatusFound && !strings.HasPrefix(w.Header().Get("Location"), provider.URL+"/authorize?") {
+				t.Fatalf("redirect=%q", w.Header().Get("Location"))
+			}
+		})
+	}
+
+	malformed := httptest.NewRequest(http.MethodGet, "https://tool.example/reports", nil)
+	malformed.Header.Set("Accept", "text/html")
+	malformed.Header.Set("Authorization", "Bearer malformed token")
+	malformed.AddCookie(callbackCookies[1])
+	malformedResponse := httptest.NewRecorder()
+	h.ServeHTTP(malformedResponse, malformed)
+	if malformedResponse.Code != http.StatusUnauthorized || malformedResponse.Header().Get("Location") != "" || !strings.Contains(malformedResponse.Body.String(), "invalid_bearer_token") {
+		t.Fatalf("malformed bearer fell back to session: %d %v %s", malformedResponse.Code, malformedResponse.Header(), malformedResponse.Body.String())
 	}
 	testSessions, err := session.New(session.Options{Keys: cfg.Session.Keys, CookieName: cfg.Session.CookieName, Lifetime: cfg.Session.Lifetime, MaxListItems: cfg.OIDC.MaxListItems, MaxValueSize: cfg.OIDC.MaxClaimValueSize})
 	if err != nil {
