@@ -662,11 +662,13 @@ Important deployment and implementation requirements:
 > [!WARNING]
 > Placing authentication in front of a legacy browser application does not automatically add CSRF protection to that application. State-changing upstream endpoints may still need their own CSRF defenses.
 
-See [PLAN.md](./PLAN.md) for the initial threat model and hardening backlog.
+See the maintained [threat model](./docs/threat-model.md) and
+[architecture decisions](./docs/adr/README.md) for the resulting security
+boundaries.
 
 ## Observability
 
-Planned operational endpoints:
+Operational endpoints:
 
 ```text
 /_oidcgate/health/live
@@ -826,7 +828,6 @@ oidcgate/
 ├── internal/
 │   ├── authn/
 │   ├── authz/
-│   ├── cli/
 │   ├── config/
 │   ├── proxy/
 │   ├── server/
@@ -835,20 +836,16 @@ oidcgate/
 ├── pkg/
 │   └── protocol/
 ├── deploy/
-│   ├── docker/
-│   ├── kubernetes/
-│   └── helm/
+│   └── kubernetes/
+├── charts/
+│   └── oidcgate/
 ├── docs/
-├── test/
-│   ├── integration/
-│   └── e2e/
-├── PLAN.md
 └── README.md
 ```
 
 ### Expected developer workflow
 
-Once the project skeleton exists:
+For normal development:
 
 ```console
 go test ./...
@@ -866,40 +863,10 @@ for accepted architecture decisions.
 
 Local development should use simulated OIDC endpoints for repeatable tests. Tests against a real Okta tenant should run only in an explicitly configured environment.
 
-## Implementation roadmap
-
-```mermaid
-flowchart LR
-    M0["0. Project skeleton"] --> M1["1. Bearer-token proxy"]
-    M1 --> M2["2. Browser login"]
-    M1 --> M3["3. Device-flow CLI"]
-    M2 --> M4["4. Kubernetes packaging"]
-    M3 --> M4
-    M4 --> M5["5. Hardening and release candidate"]
-    M5 --> M6["6. Route policies and extensions"]
-```
-
-The recommended first vertical slice is:
-
-1. Start an unauthenticated echo service.
-2. Run OIDCGate in front of it.
-3. Configure an Okta authorization server, audience, and native application.
-4. Implement device authorization in the CLI.
-5. Obtain an Okta access token.
-6. Send it to OIDCGate as a bearer token.
-7. Validate it locally.
-8. Forward a normalized identity header to the echo service.
-9. Test wrong-audience, expired-token, and forged-header cases.
-
-This validates the project's primary differentiator before implementing the more familiar browser proxy flow.
-
-See [PLAN.md](./PLAN.md) for the detailed milestones, backlog, acceptance scenarios, and open design decisions.
-
 ## Project status
 
-OIDCGate is currently a project design and bootstrap effort.
-
-The initial MVP is expected to include:
+The planned MVP and deterministic route-policy increment are implemented. The
+current release-candidate scope includes:
 
 - One protected HTTP upstream.
 - Kubernetes sidecar operation.
@@ -928,21 +895,15 @@ OIDCGate is not intended to be:
 
 ## Contributing
 
-The project is not yet ready for general contributions. Early contributions should focus on:
-
-- Reviewing the architecture and threat model.
-- Validating Okta application and authorization-server assumptions.
-- Testing CLI workflows across operating systems.
-- Identifying compatibility requirements for real internal services.
-- Reviewing security-sensitive implementation choices.
-
-A complete contribution guide will be added in `CONTRIBUTING.md`.
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for the development, verification, and
+security-review workflow. Changes to an accepted architectural decision should
+add a superseding record under [docs/adr](./docs/adr/README.md).
 
 ## Security
 
 Security issues should not be reported through a public issue.
 
-A disclosure process and contact details will be documented in `SECURITY.md` before the repository is made public.
+Follow the private reporting process in [SECURITY.md](./SECURITY.md).
 
 ## Standards
 
@@ -955,7 +916,8 @@ OIDCGate is designed around:
 - JSON Web Tokens and JSON Web Key Sets.
 - OAuth 2.0 bearer-token usage.
 
-Detailed references are listed in [PLAN.md](./PLAN.md).
+The accepted protocol and trust-boundary choices are indexed in
+[docs/adr](./docs/adr/README.md).
 
 ## License
 

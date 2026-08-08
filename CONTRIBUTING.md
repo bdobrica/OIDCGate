@@ -26,7 +26,7 @@ make fmt
 make test
 ```
 
-Before committing, run the same baseline checks required by `TODO.md`:
+Before committing, run the baseline checks enforced by CI:
 
 ```sh
 gofmt -w $(find cmd internal pkg -name '*.go')
