@@ -12,6 +12,12 @@ func TestLoadStrictAndDefaults(t *testing.T) {
   external_url: https://tool.example.test
 upstream:
   url: http://127.0.0.1:8080
+oidc:
+  issuer: https://issuer.example
+  audience: api://oidcgate
+  device_client_id: device-client
+  device_scopes: [openid]
+  service_id: test-service
 development:
   allow_unauthenticated: true
 `)
@@ -67,6 +73,21 @@ oidc:
 	_, err := Load(path)
 	if err == nil || !strings.Contains(err.Error(), "oidc.issuer must be an absolute HTTPS URL") {
 		t.Fatalf("expected HTTPS issuer error, got %v", err)
+	}
+}
+
+func TestLoadRejectsIncompletePublicMetadata(t *testing.T) {
+	path := writeConfig(t, `server:
+  external_url: https://tool.example.test
+upstream:
+  url: http://127.0.0.1:8080
+oidc:
+  issuer: https://provider.example
+  audience: api://oidcgate
+`)
+	_, err := Load(path)
+	if err == nil || !strings.Contains(err.Error(), "oidc public service metadata") || !strings.Contains(err.Error(), "device_client_id") {
+		t.Fatalf("expected public metadata error, got %v", err)
 	}
 }
 

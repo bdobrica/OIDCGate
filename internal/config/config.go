@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bdobr/oidcgate/pkg/protocol"
 	"gopkg.in/yaml.v3"
 )
 
@@ -105,6 +106,15 @@ func defaults() Config {
 
 func (c Config) Validate() error {
 	var problems []error
+	publicMetadata := protocol.ServiceMetadata{
+		Version: protocol.ServiceMetadataVersion, Issuer: c.OIDC.Issuer,
+		DeviceClientID: c.OIDC.DeviceClientID, Scopes: c.OIDC.DeviceScopes,
+		Audience: c.OIDC.Audience, TokenTransport: protocol.BearerTokenTransport,
+		ServiceID: c.OIDC.ServiceID,
+	}
+	if err := publicMetadata.Validate(); err != nil {
+		problems = append(problems, fmt.Errorf("oidc public service metadata: %w", err))
+	}
 	if _, _, err := net.SplitHostPort(c.Server.ListenAddress); err != nil {
 		problems = append(problems, fmt.Errorf("server.listen_address: %w", err))
 	}

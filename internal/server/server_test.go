@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bdobr/oidcgate/internal/config"
+	"github.com/bdobr/oidcgate/pkg/protocol"
 )
 
 func TestDevelopmentProxyStripsCredentialsAndIdentity(t *testing.T) {
@@ -55,6 +56,35 @@ func TestProductionModeIsNotReadyUntilAuthenticationIsInitialized(t *testing.T) 
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://gate.test/_oidcgate/health/ready", nil))
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status=%d", w.Code)
+	}
+}
+
+func TestPublicMetadataHasStableValidatedSchema(t *testing.T) {
+	h := newTestHandler(t, "http://127.0.0.1:1", true)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://gate.test/_oidcgate/config", nil))
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/json" || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("response=%d headers=%v body=%s", w.Code, w.Header(), w.Body.String())
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	wantFields := []string{"version", "issuer", "device_client_id", "scopes", "audience", "token_transport", "service_id"}
+	if len(raw) != len(wantFields) {
+		t.Fatalf("metadata fields=%v", raw)
+	}
+	for _, field := range wantFields {
+		if _, ok := raw[field]; !ok {
+			t.Errorf("metadata missing field %q", field)
+		}
+	}
+	var metadata protocol.ServiceMetadata
+	if err := json.Unmarshal(w.Body.Bytes(), &metadata); err != nil {
+		t.Fatal(err)
+	}
+	if err := metadata.Validate(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -134,7 +164,10 @@ func writeTestJWKS(t *testing.T, w http.ResponseWriter, kid string) {
 
 func newTestHandler(t *testing.T, upstream string, dev bool) http.Handler {
 	t.Helper()
-	cfg := config.Config{Upstream: config.Upstream{URL: upstream}, Development: config.Development{AllowUnauthenticated: dev}}
+	cfg := config.Config{
+		Upstream: config.Upstream{URL: upstream}, Development: config.Development{AllowUnauthenticated: dev},
+		OIDC: config.OIDC{Issuer: "https://issuer.example", Audience: "api://oidcgate", DeviceClientID: "device-client", DeviceScopes: []string{"openid"}, ServiceID: "test-service"},
+	}
 	h, err := New(context.Background(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
@@ -148,6 +181,9 @@ func productionTestConfig(upstream, issuer string) config.Config {
 		OIDC: config.OIDC{
 			Issuer:                   issuer,
 			Audience:                 "api://oidcgate",
+			DeviceClientID:           "device-client",
+			DeviceScopes:             []string{"openid", "oidcgate.access"},
+			ServiceID:                "test-service",
 			DiscoveryTimeout:         time.Second,
 			AllowedSigningAlgorithms: []string{"RS256"},
 			ClockSkew:                30 * time.Second,

@@ -28,6 +28,15 @@ import (
 func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerClient *http.Client) (http.Handler, error) {
 	logger = telemetry.RedactingLogger(logger)
 	metrics := telemetry.NewMetrics()
+	publicMetadata := protocol.ServiceMetadata{
+		Version: protocol.ServiceMetadataVersion, Issuer: cfg.OIDC.Issuer,
+		DeviceClientID: cfg.OIDC.DeviceClientID, Scopes: cfg.OIDC.DeviceScopes,
+		Audience: cfg.OIDC.Audience, TokenTransport: protocol.BearerTokenTransport,
+		ServiceID: cfg.OIDC.ServiceID,
+	}
+	if err := publicMetadata.Validate(); err != nil {
+		return nil, fmt.Errorf("initialize public service metadata: %w", err)
+	}
 	target, err := url.Parse(cfg.Upstream.URL)
 	if err != nil {
 		return nil, err
@@ -128,7 +137,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, providerCl
 		jsonResponse(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
 	mux.HandleFunc("GET /_oidcgate/config", func(w http.ResponseWriter, _ *http.Request) {
-		jsonResponse(w, http.StatusOK, protocol.ServiceMetadata{Version: 1, Issuer: cfg.OIDC.Issuer, DeviceClientID: cfg.OIDC.DeviceClientID, Scopes: cfg.OIDC.DeviceScopes, Audience: cfg.OIDC.Audience, TokenTransport: "authorization_bearer", ServiceID: cfg.OIDC.ServiceID})
+		jsonResponse(w, http.StatusOK, publicMetadata)
 	})
 	mux.Handle("GET /_oidcgate/metrics", metrics.Handler())
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

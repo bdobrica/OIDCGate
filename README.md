@@ -495,7 +495,7 @@ A complete setup guide is planned for `docs/okta-setup.md`.
 
 ## Public service metadata
 
-To avoid requiring users to manually configure each protected service, OIDCGate plans to expose non-secret client metadata:
+To avoid requiring users to manually configure each protected service, OIDCGate exposes versioned, non-secret client metadata:
 
 ```http
 GET /_oidcgate/config
@@ -522,6 +522,19 @@ Example response:
 ```
 
 This endpoint must not expose client secrets, session keys, or refresh tokens.
+The server validates the complete response before it starts. The CLI strictly
+decodes the schema, rejects unknown or incomplete fields, bounds the response,
+and permits redirects only within the original HTTPS origin.
+
+Inspect the discovered profile without acquiring or storing credentials:
+
+```console
+oidcgate-cli discover https://tool.example.internal
+```
+
+The resulting credential-profile key includes the issuer, device client ID,
+audience, normalized scope set, and service ID. It is never keyed by hostname
+alone.
 
 ## Planned commands
 
@@ -538,6 +551,7 @@ oidcgate version
 The final binary naming remains an open design decision. The intended command surface is:
 
 ```console
+oidcgate-cli discover <service-url>
 oidcgate login <service-url>
 oidcgate logout <service-url>
 oidcgate status <service-url>
@@ -665,6 +679,11 @@ latencies. Structured audit events cover discovery through proxy completion.
 Central redaction removes credential-bearing fields, and tests prevent raw
 subjects, claims, cookies, bearer tokens, authorization codes, and secrets from
 appearing in telemetry.
+
+The CLI can now securely discover and validate the versioned public service
+profile. Discovery requires HTTPS, strips the supplied path and query before
+requesting `/_oidcgate/config`, constrains redirects to the service origin, and
+derives a stable credential key from every security-relevant profile field.
 
 The example configuration enables `development.allow_unauthenticated` only so
 the proxy path can be tested locally. Never use that switch in a shared or

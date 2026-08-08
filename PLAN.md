@@ -1519,8 +1519,8 @@ Candidate deliverables:
 
 ### P0: CLI flow
 
-- [ ] Define metadata endpoint schema.
-- [ ] Implement service profile discovery.
+- [x] Define metadata endpoint schema.
+- [x] Implement service profile discovery.
 - [ ] Implement device authorization request.
 - [ ] Implement polling state machine.
 - [ ] Handle authorization pending.
