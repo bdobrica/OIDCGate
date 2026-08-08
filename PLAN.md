@@ -1402,22 +1402,24 @@ Exit criteria:
 
 ## Milestone 4: Kubernetes packaging and operations
 
-Current status: container packaging is complete. The multi-stage OCI build emits
-a static, version-stamped server in a minimal `scratch` image, runs as a numeric
-non-root user, supports a read-only root filesystem, includes a shell-free
-liveness check, and can reproducibly target Linux amd64 and arm64. Kubernetes
-manifests, policy examples, and Helm packaging remain outstanding.
+Current status: container and example Kubernetes packaging are complete. The
+multi-stage OCI build emits a static, version-stamped server in a minimal
+`scratch` image, runs as a numeric non-root user, supports a read-only root
+filesystem, includes a shell-free liveness check, and can reproducibly target
+Linux amd64 and arm64. The documented sidecar example exposes only OIDCGate,
+uses restricted container settings and probes, and constrains ingress with a
+NetworkPolicy. Helm packaging remains outstanding.
 
 Deliverables:
 
 - [x] Minimal container images.
 - [x] Non-root execution.
 - [x] Read-only root filesystem support.
-- Kubernetes example manifests.
-- NetworkPolicy example.
+- [x] Kubernetes example manifests.
+- [x] NetworkPolicy example.
 - Helm chart.
 - Prometheus annotations or ServiceMonitor example.
-- Pod security context.
+- [x] Pod security context.
 - Graceful shutdown documentation.
 - Okta setup guide.
 - Troubleshooting guide.
@@ -1556,9 +1558,9 @@ Candidate deliverables:
 - [ ] Write multi-stage Dockerfile.
 - [ ] Run as non-root.
 - [ ] Support read-only filesystem.
-- [ ] Add Kubernetes sidecar example.
-- [ ] Add Ingress example.
-- [ ] Add NetworkPolicy.
+- [x] Add Kubernetes sidecar example.
+- [x] Add Ingress example.
+- [x] Add NetworkPolicy.
 - [ ] Add Helm chart.
 - [ ] Add PodDisruptionBudget guidance where applicable.
 - [ ] Add resource requests and limits.

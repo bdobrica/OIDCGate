@@ -1,4 +1,4 @@
-.PHONY: build test test-race vet fmt fmt-check vuln verify run-echo run image image-multiarch
+.PHONY: build test test-race vet fmt fmt-check vuln verify run-echo run image image-multiarch kubernetes-validate kubernetes-kind-test
 
 VERSION ?= dev
 SOURCE_DATE_EPOCH ?= 0
@@ -39,3 +39,9 @@ image:
 
 image-multiarch:
 	docker buildx build --provenance=false --platform linux/amd64,linux/arm64 --build-arg VERSION=$(VERSION) --build-arg SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) --build-arg CREATED=$(CREATED) .
+
+kubernetes-validate:
+	go test ./deploy/kubernetes
+
+kubernetes-kind-test: kubernetes-validate
+	sh deploy/kubernetes/kind-test.sh

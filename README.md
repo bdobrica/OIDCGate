@@ -346,47 +346,18 @@ flowchart TB
     Service --> Gate
 ```
 
-The upstream application port must not be reachable directly through the Service or Ingress.
+The upstream application port must not be reachable directly through the
+Service or Ingress. Use the documented [Kubernetes sidecar example](./deploy/kubernetes/README.md),
+which includes a ConfigMap, Secret shape, hardened Deployment, Service, TLS
+Ingress, probes, resources, and an ingress-scoped NetworkPolicy. Its automated
+checks ensure that the Service and Ingress route only to OIDCGate and that the
+production configuration never enables the development authentication bypass.
 
-A future example deployment will resemble:
-
-```yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: protected-tool
-spec:
-  template:
-    spec:
-      containers:
-        - name: application
-          image: example/internal-tool:latest
-          ports:
-            - name: application
-              containerPort: 8080
-
-        - name: oidcgate
-          image: ghcr.io/example/oidcgate:latest
-          args:
-            - serve
-            - --config=/etc/oidcgate/config.yaml
-          ports:
-            - name: http
-              containerPort: 4180
-          env:
-            - name: OIDCGATE_BROWSER_CLIENT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: oidcgate
-                  key: browser-client-secret
-            - name: OIDCGATE_SESSION_KEY_CURRENT
-              valueFrom:
-                secretKeyRef:
-                  name: oidcgate
-                  key: session-key
-```
-
-The corresponding Service should target only port `4180`.
+The configured `server.external_url` is the canonical public HTTPS origin and
+must exactly match the Ingress host and Okta callback registration. OIDCGate
+does not use `Forwarded` or `X-Forwarded-*` headers to derive this value; it
+strips them at the proxy boundary. This keeps TLS termination compatible with
+the current explicit trust model without trusting client-controlled metadata.
 
 ## Configuration
 

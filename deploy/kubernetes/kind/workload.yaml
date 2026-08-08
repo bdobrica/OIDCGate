@@ -1,0 +1,89 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: oidcgate-kind-test
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: oidcgate
+  namespace: oidcgate-kind-test
+data:
+  oidcgate.yaml: |
+    server:
+      listen_address: 0.0.0.0:4180
+      external_url: http://localhost:4180
+    upstream:
+      url: http://127.0.0.1:8080
+    development:
+      allow_unauthenticated: true
+    oidc:
+      issuer: https://example.invalid
+      audience: kind-test
+      device_client_id: kind-test
+      device_scopes: [openid]
+      service_id: kind-test
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: protected-tool
+  namespace: oidcgate-kind-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: protected-tool}
+  template:
+    metadata:
+      labels: {app: protected-tool}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: application
+          image: oidcgate-kind-echo:test
+          imagePullPolicy: Never
+        - name: oidcgate
+          image: oidcgate-kind:test
+          imagePullPolicy: Never
+          args: [serve, --config, /etc/oidcgate/oidcgate.yaml]
+          ports:
+            - name: http
+              containerPort: 4180
+          volumeMounts:
+            - name: config
+              mountPath: /etc/oidcgate
+              readOnly: true
+          readinessProbe:
+            httpGet: {path: /_oidcgate/health/ready, port: http}
+      volumes:
+        - name: config
+          configMap: {name: oidcgate}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: protected-tool
+  namespace: oidcgate-kind-test
+spec:
+  selector: {app: protected-tool}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: protected-tool
+  namespace: oidcgate-kind-test
+spec:
+  rules:
+    - host: tool.example.internal
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: protected-tool
+                port: {name: http}
