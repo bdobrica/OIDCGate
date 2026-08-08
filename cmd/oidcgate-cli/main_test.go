@@ -7,10 +7,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/bdobr/oidcgate/internal/credentials"
 	"github.com/bdobr/oidcgate/internal/deviceflow"
 	"github.com/bdobr/oidcgate/internal/serviceprofile"
 	"github.com/bdobr/oidcgate/pkg/protocol"
@@ -96,9 +98,14 @@ func TestLoginTextAndJSONOutputAreRedacted(t *testing.T) {
 			defer provider.Close()
 
 			clock := &cliFakeClock{now: time.Date(2026, 8, 8, 12, 0, 0, 0, time.UTC)}
+			credentialPath := filepath.Join(t.TempDir(), "credentials.json")
 			var output bytes.Buffer
 			var opened string
-			err := runWithDependencies(context.Background(), []string{"login", "--output", outputMode, "--open-browser", provider.URL}, provider.Client(), &output, clock, func(_ context.Context, target string) error {
+			args := []string{"login", "--credential-file", credentialPath, "--output", outputMode, "--open-browser", provider.URL}
+			if outputMode == "text" {
+				args = append(args[:1], append([]string{"--no-store"}, args[1:]...)...)
+			}
+			err := runWithDependencies(context.Background(), args, provider.Client(), &output, clock, func(_ context.Context, target string) error {
 				opened = target
 				return nil
 			})
@@ -125,7 +132,63 @@ func TestLoginTextAndJSONOutputAreRedacted(t *testing.T) {
 			} else if !strings.Contains(output.String(), "Waiting for authentication") || !strings.Contains(output.String(), "Authenticated.") {
 				t.Fatalf("text output=%s", output.String())
 			}
+			key := serviceprofile.CredentialKey(protocol.ServiceMetadata{Version: 1, Issuer: provider.URL, DeviceClientID: "device-client", Scopes: []string{"openid", "email"}, Audience: "api://gate", TokenTransport: protocol.BearerTokenTransport, ServiceID: "reports"})
+			stored, storeErr := (&credentials.FileStore{Path: credentialPath}).Get(context.Background(), key)
+			if outputMode == "text" && !errors.Is(storeErr, credentials.ErrNotFound) {
+				t.Fatalf("--no-store persisted credential: %v", storeErr)
+			}
+			if outputMode == "json" && (storeErr != nil || stored.AccessToken != "access-secret" || stored.RefreshToken != "refresh-secret") {
+				t.Fatalf("stored credential=%+v error=%v", stored, storeErr)
+			}
 		})
+	}
+}
+
+func TestCredentialCommandsAndExplicitTokenOutput(t *testing.T) {
+	var provider *httptest.Server
+	provider = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/_oidcgate/config":
+			_ = json.NewEncoder(w).Encode(protocol.ServiceMetadata{Version: 1, Issuer: provider.URL, DeviceClientID: "device-client", Scopes: []string{"openid"}, Audience: "api://gate", TokenTransport: protocol.BearerTokenTransport, ServiceID: "reports"})
+		case "/.well-known/openid-configuration":
+			_ = json.NewEncoder(w).Encode(map[string]string{"issuer": provider.URL, "authorization_endpoint": provider.URL + "/authorize", "token_endpoint": provider.URL + "/token", "jwks_uri": provider.URL + "/keys"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer provider.Close()
+	profile, err := serviceprofile.Discover(context.Background(), provider.Client(), provider.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "credentials.json")
+	store := &credentials.FileStore{Path: path}
+	expiresAt := time.Now().Add(time.Hour).UTC()
+	if err := store.Put(context.Background(), profile.CredentialKey, credentials.Credential{AccessToken: "explicit-secret", TokenType: "Bearer", ExpiresAt: expiresAt}); err != nil {
+		t.Fatal(err)
+	}
+
+	var status bytes.Buffer
+	if err := run(context.Background(), []string{"status", "--output", "json", "--credential-file", path, provider.URL}, provider.Client(), &status); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(status.String(), "explicit-secret") || !strings.Contains(status.String(), `"stored":true`) {
+		t.Fatalf("status=%s", status.String())
+	}
+	var token bytes.Buffer
+	if err := run(context.Background(), []string{"token", "--credential-file", path, provider.URL}, provider.Client(), &token); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(token.String()) != "explicit-secret" {
+		t.Fatalf("token=%q", token.String())
+	}
+	var logout bytes.Buffer
+	if err := run(context.Background(), []string{"logout", "--credential-file", path, provider.URL}, provider.Client(), &logout); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Get(context.Background(), profile.CredentialKey); !errors.Is(err, credentials.ErrNotFound) {
+		t.Fatalf("credential remains: %v", err)
 	}
 }
 

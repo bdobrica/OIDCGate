@@ -547,10 +547,11 @@ The CLI honors the provider's polling interval, handles `authorization_pending`
 and `slow_down`, and stops on denial, expiry, cancellation, or provider errors.
 Its text output and newline-delimited JSON events include verification
 instructions and token expiry, but never device codes, access tokens, or refresh
-tokens. This increment deliberately does not persist the returned credentials;
-secure credential storage is the next implementation step.
+tokens. Successful login stores credentials in the native OS keyring by default;
+use `--no-store` for an ephemeral login or explicitly select the protected file
+fallback with `--credential-file <path>`.
 
-## Planned commands
+## Commands
 
 ### Server
 
@@ -566,11 +567,11 @@ The final binary naming remains an open design decision. The intended command su
 
 ```console
 oidcgate-cli discover <service-url>
-oidcgate-cli login [--output text|json] [--open-browser] <service-url>
-oidcgate logout <service-url>
-oidcgate status <service-url>
-oidcgate token <service-url>
-oidcgate request <url>
+oidcgate-cli login [--output text|json] [--open-browser] [--no-store] [--credential-file <path>] <service-url>
+oidcgate-cli logout [--credential-file <path>] <service-url>
+oidcgate-cli status [--output text|json] [--credential-file <path>] <service-url>
+oidcgate-cli token [--output text|json] [--credential-file <path>] <service-url>
+oidcgate-cli request <url> # planned in the next increment
 ```
 
 Potential convenience command:
@@ -583,12 +584,18 @@ Tokens are never printed unless the user explicitly invokes a command such as `o
 
 ## Credential storage
 
-The CLI should prefer the operating system credential store:
+The CLI uses the operating system credential store by default:
 
 1. macOS Keychain.
 2. Windows Credential Manager.
 3. Linux Secret Service.
-4. A restricted fallback file only when explicitly supported and documented.
+4. A restricted fallback file only when explicitly selected with
+   `--credential-file <path>`.
+
+The fallback file is replaced atomically and is created with owner-only `0600`
+permissions (and an owner-only parent directory). It is a permission-protected
+fallback, not an encrypted vault; use the native keyring whenever possible.
+`--no-store` completes login without persisting either token.
 
 Credential handling requirements:
 
@@ -600,6 +607,13 @@ Credential handling requirements:
 - Serialize concurrent refresh attempts.
 - Replace rotated refresh tokens atomically.
 - Avoid passing tokens in command-line arguments.
+
+`status` reports presence, expiry, and refresh availability without exposing a
+secret. `token` is the only command that emits the access token, because invoking
+it is an explicit request for credential output. Shortly before expiry, `token`
+serializes refreshes for the credential profile and atomically stores rotated
+tokens. A terminal `invalid_grant` removes the unusable credential; transient
+provider failures retain it for a later retry.
 
 ## Security model
 
@@ -664,7 +678,7 @@ OIDCGate must never log authorization headers, cookies, tokens, authorization co
 
 ### Bootstrap status
 
-The repository now contains the Milestone 0 server foundation: strict YAML configuration, server and CLI command skeletons, liveness/readiness and public metadata endpoints, structured request logging, a reverse proxy that strips credentials and forged identity headers, a development echo service, tests, and CI.
+The repository now contains the server foundation and the device-flow CLI credential lifecycle: strict configuration, health and metadata endpoints, structured request logging, an authenticated reverse proxy, service discovery, RFC 8628 login, native-keyring storage, explicit protected-file fallback, refresh rotation, and credential status/logout/token commands.
 
 Production requests now require a provider-issued bearer access token. OIDCGate
 performs strict header parsing and local JWT validation, normalizes a principal,
